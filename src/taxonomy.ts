@@ -23,6 +23,23 @@ export function readTaxonomy(app: App, rootFolder: string, brokenFolderName = "_
 }
 
 /**
+ * Every existing category folder under the bookmark root (relative paths),
+ * including folders that are currently empty. Keeping empty folders in the
+ * sidebar lets an emptied category — and its parent chain — stay visible until
+ * the user deliberately deletes or cleans it up. Internal folders (_assets and
+ * the broken-link folder) are excluded.
+ */
+export function readCategoryFolders(
+	app: App,
+	rootFolder: string,
+	brokenFolderName = "_broken",
+): string[] {
+	const root = normalizePath(rootFolder);
+	const internal = internalFolderPaths(root, brokenFolderName);
+	return readSubfolders(app, root, internal);
+}
+
+/**
  * Full vault-relative paths the plugin manages for its own internal use and that
  * must never be offered to the classifier as an ordinary destination folder: the
  * downloaded-cover assets folder (`cover.ts`'s `assetsFolder`, hardcoded "_assets",

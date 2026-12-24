@@ -22,6 +22,7 @@ All notable changes to Bookmarker are documented here. Versions follow the plugi
 
 ### Fixed
 - The earlier "generic MCP JSON" shape mixed OpenCode's config into `mcpServers`; `mcpServers` now uses the standard `command`/`args`/`env` shape.
+- Empty category folders (and their parent chain) no longer vanish from the tree sidebar: `extraCategoryPaths()` now includes every existing folder under the bookmark root (excluding internal folders), not only folders with bookmarks or board-created records from `createdCategories`.
 
 ## 0.3.0 — 2026-12-24
 

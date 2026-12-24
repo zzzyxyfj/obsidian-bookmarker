@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { App, TFolder } from "obsidian";
-import { isInternalFolder, internalFolderPaths, readTaxonomy } from "../src/taxonomy";
+import {
+	isInternalFolder,
+	internalFolderPaths,
+	readCategoryFolders,
+	readTaxonomy,
+} from "../src/taxonomy";
 
 // BM-009: internal-folder-path computation is pure and fully testable.
 test("internalFolderPaths: resolves the assets folder and the configured broken folder under root", () => {
@@ -59,6 +64,25 @@ test("readTaxonomy: excludes _assets and the broken-folder from the offered taxo
 
 	const taxonomy = readTaxonomy(app, "_bookmarks", "_broken");
 	assert.deepEqual(taxonomy.folders, ["tech", "tech/ai"]);
+});
+
+test("readCategoryFolders: returns empty and parent folders too, skipping internal folders", () => {
+	const assets = makeFolder("_bookmarks/_assets");
+	const broken = makeFolder("_bookmarks/_broken");
+	const emptyChild = makeFolder("_bookmarks/work/empty-child");
+	const emptyParent = makeFolder("_bookmarks/work", [emptyChild]);
+	const root = makeFolder("_bookmarks", [assets, broken, emptyParent]);
+
+	const app = {
+		vault: {
+			getAbstractFileByPath: (p: string) => (p === "_bookmarks" ? root : null),
+		},
+	} as unknown as App;
+
+	assert.deepEqual(readCategoryFolders(app, "_bookmarks", "_broken"), [
+		"work",
+		"work/empty-child",
+	]);
 });
 
 test("readTaxonomy: an ordinary folder that is not the internal pair is kept", () => {

@@ -49,7 +49,7 @@ import { parseWikilink, resolveCover } from "./cover";
 import { trashBookmarks } from "./cover-gc";
 import { removeCover, saveCoverToVault, setCoverFromVault } from "./save-cover";
 import { fetchHtml, parseMetadata } from "./metadata";
-import { internalFolderPaths, readTaxonomy } from "./taxonomy";
+import { internalFolderPaths, readCategoryFolders, readTaxonomy } from "./taxonomy";
 import { classifyBookmark } from "./classifier";
 import { FolderSuggestModal } from "./folder-suggest";
 import { RegenerateTagsModal } from "./regenerate-tags-modal";
@@ -1382,17 +1382,16 @@ export class BookmarkView extends ItemView {
 		}
 	}
 
-	/** Empty folders created from the board, validated against the vault. */
+	/**
+	 * All existing category folders under the root, including empty ones, so an
+	 * emptied category and its ancestors stay visible until deleted or cleaned up.
+	 */
 	private extraCategoryPaths(): string[] {
-		const root = normalizePath(this.plugin.settings.rootFolder);
-		const out: string[] = [];
-		for (const raw of this.plugin.settings.createdCategories ?? []) {
-			const path = raw.trim().replace(/^\/+|\/+$/g, "");
-			if (!path) continue;
-			const folder = this.app.vault.getAbstractFileByPath(normalizePath(`${root}/${path}`));
-			if (folder instanceof TFolder) out.push(path);
-		}
-		return out;
+		return readCategoryFolders(
+			this.app,
+			this.plugin.settings.rootFolder,
+			this.plugin.settings.brokenFolderName,
+		);
 	}
 
 	/** Visible category tree, including empty board-created categories. */
