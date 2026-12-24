@@ -22,6 +22,7 @@ All notable changes to Bookmarker are documented here. Versions follow the plugi
 
 ### Fixed
 - The earlier "generic MCP JSON" shape mixed OpenCode's config into `mcpServers`; `mcpServers` now uses the standard `command`/`args`/`env` shape.
+- **Blocked pages no longer fail quick-add capture**: when `fetchHtml` fails for a non-timeout reason (e.g. Medium/Cloudflare returning HTTP 403), UI capture (`captureBookmark` → `prepareCapture(..., { fallbackOnFetchError: true })`) saves the bookmark with a readable title derived from the URL (`src/metadata.ts`), records a `fetch_failed` warning, shows a notice (and a warning in Review when open), and leaves later metadata retry to **Refresh card**. API capture keeps returning `fetch_failed` by default.
 - Empty category folders (and their parent chain) no longer vanish from the tree sidebar: `extraCategoryPaths()` now includes every existing folder under the bookmark root (excluding internal folders), not only folders with bookmarks or board-created records from `createdCategories`.
 
 ## 0.3.0 — 2026-12-24

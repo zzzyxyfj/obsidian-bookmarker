@@ -100,6 +100,8 @@ export interface BookmarkerSettings {
 	cardSize: "small" | "medium" | "large";
 	/** How bookmark items are displayed in the board: cards, list, or compact headlines. */
 	displayMode: "cards" | "list" | "headlines";
+	/** Desktop width in pixels of the category tree sidebar (user-resizable). */
+	treeSidebarWidth: number;
 	/** Card ordering: by added date, modified date, or title ascending/descending. */
 	sortMode: "added" | "modified" | "az" | "za";
 	/** Show the file name (basename) as the card title instead of the frontmatter title. */
@@ -165,6 +167,7 @@ export const DEFAULT_SETTINGS: BookmarkerSettings = {
 	brokenDefaultRemediation: "mark",
 	cardSize: "medium",
 	displayMode: "cards",
+	treeSidebarWidth: 240,
 	sortMode: "added",
 	useFileNameAsTitle: false,
 	categoryStyles: {},

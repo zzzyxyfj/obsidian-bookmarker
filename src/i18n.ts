@@ -251,6 +251,10 @@ const zh: Record<string, string> = {
 	"No categories.": "没有分类。",
 	"Edit category color and icon": "编辑分类颜色和图标",
 	"More actions": "更多操作",
+	"Resize sidebar": "调整侧栏宽度",
+	"Add bookmark": "添加书签",
+	"Add": "添加",
+	"Adding…": "添加中…",
 	"Open all bookmarks": "打开所有书签",
 	"No bookmarks to open.": "没有可打开的书签。",
 	"Opened {count} bookmarks.": "已打开 {count} 个书签。",
@@ -612,6 +616,10 @@ const zh: Record<string, string> = {
 	"HTTP 401: invalid token": "HTTP 401：令牌无效",
 	"Raindrop API error (HTTP {status})": "Raindrop API 错误（HTTP {status}）",
 	"page fetch failed (HTTP {status})": "页面抓取失败（HTTP {status}）",
+	"Page metadata unavailable: {reason}. Fields were filled from the URL; edit as needed.":
+		"页面信息不可用：{reason}。已根据 URL 预填字段，可按需修改。",
+	"Saved with URL-based info because page metadata was unavailable: {reason}. Use “Refresh card” later to retry.":
+		"已按 URL 信息保存书签，因为页面信息不可用：{reason}。稍后可用「刷新卡片」重试。",
 	"a file already exists where a folder is expected: {path}":
 		"需要文件夹的位置已存在同名文件：{path}",
 

@@ -12,6 +12,54 @@ export async function fetchHtml(url: string): Promise<string> {
 	return response.text;
 }
 
+/**
+ * Best-effort readable title from a URL path, used when the page cannot be
+ * fetched (anti-bot 403, offline, etc.). Drops percent-encoding, a trailing
+ * Medium-style hex/numeric id, and common page extensions.
+ */
+export function fallbackTitleFromUrl(url: string): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return "";
+	}
+	const host = parsed.hostname.replace(/^www\./, "");
+	let segments: string[];
+	try {
+		segments = parsed.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+	} catch {
+		segments = parsed.pathname.split("/").filter(Boolean);
+	}
+	let last = segments.length > 0 ? segments[segments.length - 1] : "";
+	if (last.startsWith("@") && segments.length === 1) last = last.slice(1);
+	last = last
+		.replace(/-(?=[0-9a-f]*\d)[0-9a-f]{8,}$/i, "")
+		.replace(/-\d{5,}$/, "")
+		.replace(/\.(?:html?|php|aspx?|jsp)$/i, "");
+	last = last.replace(/[-_+]+/g, " ").replace(/\s+/g, " ").trim();
+	if (!last) return host;
+	if (last.length > 120) last = last.slice(0, 120).trim();
+	// Capitalize Latin slug words lightly; CJK and already-cased text stay as-is.
+	return last.replace(/(^|\s)([a-z])/g, (_match, lead: string, letter: string) => lead + letter.toUpperCase());
+}
+
+/** URL-derived metadata used as a safe fallback when the page fetch fails. */
+export function fallbackMetadataFromUrl(url: string): PageMetadata {
+	const domain = safeHostname(url);
+	const title = fallbackTitleFromUrl(url) || domain || "Bookmark";
+	return {
+		title,
+		description: "",
+		imageUrl: null,
+		imageCandidates: [],
+		faviconUrl: null,
+		excerpt: "",
+		domain,
+		type: detectType(url, ""),
+	};
+}
+
 /** Parse title, description, image, favicon, and an excerpt out of HTML. */
 export function parseMetadata(
 	html: string,

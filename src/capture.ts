@@ -13,16 +13,24 @@ import {
 	PrepareCaptureResult,
 } from "./capture-core";
 
+export interface CaptureBookmarkOptions {
+	/** Destination subfolder under the bookmark root ("" = Uncategorized). Omit to use the classifier's proposal. */
+	folder?: string;
+	/** Open the saved note after writing. Defaults to true. */
+	openNote?: boolean;
+}
+
 /**
  * UI capture pipeline: validate/check duplicate → prepare (headless core) →
  * optional ReviewModal → write note under the shared write lock → open it.
  * The browser-extension protocol, ribbon button and mobile share-sheet path
- * all keep this interactive behaviour.
+ * all keep this interactive behaviour. Resolves true when a bookmark was saved.
  */
 export async function captureBookmark(
 	plugin: BookmarkerPlugin,
 	url: string,
-): Promise<void> {
+	options: CaptureBookmarkOptions = {},
+): Promise<boolean> {
 	const { app, settings } = plugin;
 
 	const duplicate = settings.warnOnDuplicate
@@ -31,19 +39,31 @@ export async function captureBookmark(
 	// Identical URL: never duplicate — open the existing note and stop.
 	if (duplicate?.exact) {
 		new Notice(t("Already bookmarked: {name}", { name: duplicate.file.basename }));
-		await app.workspace.getLeaf(false).openFile(duplicate.file);
-		return;
+		if (options.openNote !== false) {
+			await app.workspace.getLeaf(false).openFile(duplicate.file);
+		}
+		return false;
 	}
 
 	const progress = new Notice(t("Bookmarking {url}…", { url }), 0);
 	try {
-		const prepared = await prepareCapture(plugin, url);
+		const prepared = await prepareCapture(plugin, url, {
+			...(options.folder !== undefined ? { overrides: { folder: options.folder } } : {}),
+			fallbackOnFetchError: true,
+		});
 		progress.hide();
 
 		const domainCount =
 			settings.warnOnSameDomain && settings.warnOnSameDomain
 				? prepared.domainCount
 				: 0;
+		const fetchWarning = prepared.warnings.find((w) => w.code === "fetch_failed");
+		const reviewWarning = fetchWarning
+			? t(
+					"Page metadata unavailable: {reason}. Fields were filled from the URL; edit as needed.",
+					{ reason: fetchWarning.message },
+				)
+			: undefined;
 
 		// A normalized-only duplicate forces the review window so the user can decide,
 		// even when "Always review" is off.
@@ -54,22 +74,33 @@ export async function captureBookmark(
 						prepared,
 						duplicate?.file ?? null,
 						domainCount,
+						reviewWarning,
 					)
 				: prepared.draft;
-		if (!finalDraft) return; // cancelled in the review modal
+		if (!finalDraft) return false; // cancelled in the review modal
 
 		const { path: notePath, file } = await plugin.runWriteExclusive(() =>
 			commitCaptureDraft(plugin, finalDraft, { wayback: "direct" }),
 		);
 		new Notice(t("Bookmark saved: {path}", { path: notePath }));
+		if (fetchWarning) {
+			new Notice(
+				t(
+					"Saved with URL-based info because page metadata was unavailable: {reason}. Use “Refresh card” later to retry.",
+					{ reason: fetchWarning.message },
+				),
+			);
+		}
 
-		if (file) {
+		if (options.openNote !== false && file) {
 			await app.workspace.getLeaf(false).openFile(file);
 		}
+		return true;
 	} catch (error) {
 		progress.hide();
 		const message = error instanceof Error ? error.message : String(error);
 		new Notice(t("Bookmark failed: {message}", { message }));
+		return false;
 	}
 }
 
@@ -78,6 +109,7 @@ function reviewDraft(
 	prepared: PrepareCaptureResult,
 	duplicate: TFile | null,
 	domainCount: number,
+	warning?: string,
 ): Promise<BookmarkDraft | null> {
 	return new Promise((resolve) => {
 		new ReviewModal(
@@ -92,6 +124,7 @@ function reviewDraft(
 				duplicatePath: duplicate?.path,
 				domain: prepared.draft.domain,
 				domainCount,
+				warning,
 				onOpenDomain: () => void plugin.openBoard({ domain: prepared.draft.domain }),
 				tagStats: collectTagStats(loadBookmarks(plugin.app, plugin.settings)),
 			},

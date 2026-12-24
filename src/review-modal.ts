@@ -28,6 +28,8 @@ export interface ReviewInput {
 	onOpenDomain?: () => void;
 	/** Tag usage/recency stats for the Add tag autocomplete. */
 	tagStats?: TagStats;
+	/** Non-fatal capture warning to display above the fields (e.g. page fetch failed). */
+	warning?: string;
 }
 
 /**
@@ -61,6 +63,12 @@ export class ReviewModal extends Modal {
 	onOpen(): void {
 		const { contentEl } = this;
 		contentEl.createEl("h2", { text: t("Review bookmark") });
+		if (this.input.warning) {
+			contentEl.createEl("p", {
+				cls: "bookmarker-setting-warning",
+				text: this.input.warning,
+			});
+		}
 
 		if (this.input.duplicatePath) {
 			const name = this.input.duplicatePath.split("/").pop() ?? this.input.duplicatePath;

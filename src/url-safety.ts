@@ -21,6 +21,21 @@ export function isHttpUrl(value: string): boolean {
 	}
 }
 
+/**
+ * Normalize a user-typed URL: trim whitespace, default to https:// when the
+ * scheme is omitted, and return "" when the result is not a valid http(s) URL.
+ */
+export function normalizeHttpUrlInput(value: string): string {
+	const trimmed = value.trim();
+	if (!trimmed) return "";
+	if (isHttpUrl(trimmed)) return trimmed;
+	// Explicit schemes must fail validation rather than being prefixed with https://.
+	if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return "";
+	if (/^(?:mailto|javascript|data|file|ftp|tel|about):/i.test(trimmed)) return "";
+	const candidate = `https://${trimmed}`;
+	return isHttpUrl(candidate) ? candidate : "";
+}
+
 export function isSafeRemoteUrl(value: string): boolean {
 	let url: URL;
 	try {

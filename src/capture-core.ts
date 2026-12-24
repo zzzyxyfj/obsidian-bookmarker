@@ -1,13 +1,13 @@
 import { TFile } from "obsidian";
 import type BookmarkerPlugin from "./main";
-import { fetchHtml, parseMetadata } from "./metadata";
+import { fallbackMetadataFromUrl, fetchHtml, parseMetadata } from "./metadata";
 import { sanitizeFileName, sanitizeFolderPath, writeBookmarkNote } from "./note-writer";
 import { fetchScreenshot, resolveFaviconUrl } from "./image";
 import { triggerWaybackSnapshot } from "./archive";
 import { classifyBookmark } from "./classifier";
 import { readTaxonomy } from "./taxonomy";
 import { countSameDomain } from "./duplicates";
-import { BookmarkDraft, ClassificationResult, Taxonomy } from "./types";
+import { BookmarkDraft, ClassificationResult, PageMetadata, Taxonomy } from "./types";
 import { isTimeoutError, withTimeout } from "./timeout";
 import { isSafeRemoteUrl } from "./url-safety";
 import { normalizeTags } from "./tags";
@@ -49,6 +49,12 @@ export interface PrepareCaptureOptions {
 	overrides?: CaptureOverrides;
 	/** When set, every network step and the whole preparation phase are time-bounded. */
 	budgets?: CaptureBudgets;
+	/**
+	 * UI capture path: when the page fetch fails (e.g. HTTP 403 from anti-bot
+	 * sites or an offline network), continue with metadata derived from the URL
+	 * and record a `fetch_failed` warning. Timeouts still throw.
+	 */
+	fallbackOnFetchError?: boolean;
 }
 
 export interface PrepareCaptureResult {
@@ -149,10 +155,30 @@ export async function prepareCapture(
 	};
 	const warnings: CaptureWarning[] = [];
 
-	const html = budgets
-		? await budgetWrap(() => fetchHtml(url), remaining(budgets.fetchMs), "page fetch")
-		: await fetchHtml(url);
-	const metadata = parseMetadata(html, url, settings.excerptLength);
+	let html: string | null = null;
+	let fetchError: unknown = null;
+	try {
+		html = budgets
+			? await budgetWrap(() => fetchHtml(url), remaining(budgets.fetchMs), "page fetch")
+			: await fetchHtml(url);
+	} catch (error) {
+		if (
+			!options.fallbackOnFetchError ||
+			isTimeoutError(error) ||
+			error instanceof CaptureTimeoutError
+		) {
+			throw error;
+		}
+		fetchError = error;
+	}
+	let metadata: PageMetadata;
+	if (html !== null) {
+		metadata = parseMetadata(html, url, settings.excerptLength);
+	} else {
+		const reason = fetchError instanceof Error ? fetchError.message : String(fetchError);
+		warnings.push({ code: "fetch_failed", message: reason });
+		metadata = fallbackMetadataFromUrl(url);
+	}
 	const taxonomy = readTaxonomy(app, settings.rootFolder, settings.brokenFolderName);
 	const classification = await classifyBookmark(
 		settings,

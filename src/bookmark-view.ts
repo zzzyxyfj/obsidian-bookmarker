@@ -66,7 +66,8 @@ import { BOOKMARK_DRAG_MIME, dragBookmarkPaths } from "./bookmark-dnd";
 import { hashPassword, PasswordPromptModal } from "./password-modal";
 import { ConfirmModal } from "./confirm-modal";
 import { TextPromptModal } from "./text-prompt-modal";
-import { isHttpUrl } from "./url-safety";
+import { isHttpUrl, normalizeHttpUrlInput } from "./url-safety";
+import { captureBookmark } from "./capture";
 import { t } from "./i18n";
 import { normalizeDisplayMode } from "./settings";
 import type { CategoryLayoutPreference, SavedFilter } from "./settings";
@@ -79,6 +80,24 @@ import type { FilterSnapshot } from "./saved-filters";
 export const BOOKMARK_VIEW_TYPE = "bookmarker-grid";
 const MAX_CARD_TAGS = 4;
 const MAX_RELATED = 50;
+/** Default and bounds for the resizable tree sidebar width, in CSS pixels. */
+export const DEFAULT_TREE_SIDEBAR_WIDTH = 240;
+export const MIN_TREE_SIDEBAR_WIDTH = 160;
+export const MAX_TREE_SIDEBAR_WIDTH = 560;
+/** Clamp a stored or dragged tree sidebar width to sane desktop bounds. */
+export function clampTreeSidebarWidth(
+	value: unknown,
+	maxWidth: number = MAX_TREE_SIDEBAR_WIDTH,
+): number {
+	if (typeof value !== "number" || !Number.isFinite(value)) {
+		return DEFAULT_TREE_SIDEBAR_WIDTH;
+	}
+	const upper = Math.max(
+		MIN_TREE_SIDEBAR_WIDTH,
+		Math.min(MAX_TREE_SIDEBAR_WIDTH, maxWidth),
+	);
+	return Math.round(Math.min(upper, Math.max(MIN_TREE_SIDEBAR_WIDTH, value)));
+}
 /** Scale of the custom drag preview cloned from a bookmark card/list row. */
 const BOOKMARK_DRAG_GHOST_SCALE = 0.88;
 
@@ -131,6 +150,7 @@ export class BookmarkView extends ItemView {
 	/** Off-screen clone passed to DataTransfer.setDragImage while dragging a bookmark. */
 	private dragGhostEl: HTMLElement | null = null;
 	private savedFilterSelectEl: HTMLSelectElement | null = null;
+	private addPopoverCleanup: (() => void) | null = null;
 	private tagSectionEl!: HTMLElement;
 	private countEl!: HTMLElement;
 	private deleteBrokenBtn!: HTMLButtonElement;
@@ -305,6 +325,8 @@ export class BookmarkView extends ItemView {
 	}
 
 	async onClose(): Promise<void> {
+		this.addPopoverCleanup?.();
+		this.addPopoverCleanup = null;
 		this.fullTextIndex.clear();
 		this.fullTextReady = false;
 		this.fullTextBuilding = null;
@@ -493,6 +515,8 @@ export class BookmarkView extends ItemView {
 
 	/** Full rebuild: re-scan the vault and redraw the active view (categories, cards, or tree). */
 	private rebuild(): void {
+		this.addPopoverCleanup?.();
+		this.addPopoverCleanup = null;
 		this.selected.clear();
 		this.contentEl.empty();
 		this.contentEl.addClass("bookmarker-board");
@@ -524,10 +548,125 @@ export class BookmarkView extends ItemView {
 		const layout = this.contentEl.createDiv({ cls: "bookmarker-tree-layout" });
 		const sidebar = layout.createDiv({ cls: "bookmarker-tree-sidebar" });
 		this.treeSidebarEl = sidebar;
+		const resizer = layout.createDiv({
+			cls: "bookmarker-tree-resizer",
+			attr: {
+				role: "separator",
+				tabindex: "0",
+				"aria-orientation": "vertical",
+				"aria-label": t("Resize sidebar"),
+				"aria-valuemin": String(MIN_TREE_SIDEBAR_WIDTH),
+				"aria-valuemax": String(MAX_TREE_SIDEBAR_WIDTH),
+				title: t("Resize sidebar"),
+			},
+		});
+		this.bindTreeSidebarResizer(layout, sidebar, resizer);
 		const main = layout.createDiv({ cls: "bookmarker-tree-main" });
 		this.treeMainEl = main;
 		this.renderTreeSidebar();
 		this.renderTreeMain();
+	}
+
+	/** Drag (or arrow-key) the divider between tree sidebar and board; double-click resets. */
+	private bindTreeSidebarResizer(
+		layout: HTMLElement,
+		sidebar: HTMLElement,
+		resizer: HTMLElement,
+	): void {
+		const doc = resizer.ownerDocument;
+		const win = doc.defaultView ?? window;
+		const maxWidthNow = (): number => {
+			const layoutWidth = layout.getBoundingClientRect().width;
+			return layoutWidth > 0 ? layoutWidth - 280 : MAX_TREE_SIDEBAR_WIDTH;
+		};
+		const writeWidth = (width: number, maxWidth: number): number => {
+			const next = clampTreeSidebarWidth(width, maxWidth);
+			layout.setCssProps({ "--bm-tree-sidebar-w": `${next}px` });
+			return next;
+		};
+		const setWidth = (width: number): number => {
+			const next = writeWidth(width, maxWidthNow());
+			resizer.setAttribute("aria-valuenow", String(next));
+			this.plugin.settings.treeSidebarWidth = next;
+			return next;
+		};
+		setWidth(clampTreeSidebarWidth(this.plugin.settings.treeSidebarWidth));
+
+		resizer.addEventListener("pointerdown", (event) => {
+			if (event.button !== 0) return;
+			event.preventDefault();
+			const pointerId = event.pointerId;
+			const startX = event.clientX;
+			const startWidth = sidebar.getBoundingClientRect().width;
+			const maxWidth = maxWidthNow();
+			let pendingWidth = startWidth;
+			let frame = 0;
+			let changed = false;
+			resizer.addClass("is-dragging");
+			doc.body.classList.add("bookmarker-col-resizing");
+			try {
+				resizer.setPointerCapture(pointerId);
+			} catch {
+				// Pointer capture is best-effort; document listeners still track the drag.
+			}
+
+			const flush = (): void => {
+				frame = 0;
+				const next = writeWidth(pendingWidth, maxWidth);
+				if (next !== this.plugin.settings.treeSidebarWidth) {
+					this.plugin.settings.treeSidebarWidth = next;
+					changed = true;
+				}
+			};
+			const onMove = (moveEvent: PointerEvent): void => {
+				if (moveEvent.pointerId !== pointerId) return;
+				const next = startWidth + moveEvent.clientX - startX;
+				if (next === pendingWidth) return;
+				pendingWidth = next;
+				// Coalesce high-rate pointer events into one width update per frame.
+				if (frame === 0) frame = win.requestAnimationFrame(flush);
+			};
+			const onEnd = (endEvent: PointerEvent): void => {
+				if (endEvent.pointerId !== pointerId) return;
+				if (frame !== 0) {
+					win.cancelAnimationFrame(frame);
+					frame = 0;
+					flush();
+				}
+				resizer.setAttribute(
+					"aria-valuenow",
+					String(clampTreeSidebarWidth(this.plugin.settings.treeSidebarWidth)),
+				);
+				resizer.removeClass("is-dragging");
+				doc.body.classList.remove("bookmarker-col-resizing");
+				doc.removeEventListener("pointermove", onMove, true);
+				doc.removeEventListener("pointerup", onEnd, true);
+				doc.removeEventListener("pointercancel", onEnd, true);
+				try {
+					resizer.releasePointerCapture(pointerId);
+				} catch {
+					// Already released.
+				}
+				if (changed) void this.plugin.saveSettings();
+			};
+			doc.addEventListener("pointermove", onMove, true);
+			doc.addEventListener("pointerup", onEnd, true);
+			doc.addEventListener("pointercancel", onEnd, true);
+		});
+
+		resizer.addEventListener("dblclick", () => {
+			setWidth(DEFAULT_TREE_SIDEBAR_WIDTH);
+			void this.plugin.saveSettings();
+		});
+
+		resizer.addEventListener("keydown", (event) => {
+			if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+			event.preventDefault();
+			const current = clampTreeSidebarWidth(this.plugin.settings.treeSidebarWidth);
+			const step = event.shiftKey ? 48 : 16;
+			setWidth(event.key === "ArrowLeft" ? current - step : current + step);
+			void this.plugin.saveSettings();
+		});
 	}
 
 	/** Rebuild everything on the right of the tree sidebar (e.g. after selecting a node). */
@@ -713,7 +852,11 @@ export class BookmarkView extends ItemView {
 		}
 		const iconEl = row.createSpan({ cls: "bookmarker-tree-icon" });
 		renderCategoryIcon(iconEl, opts.icon);
-		row.createSpan({ cls: "bookmarker-tree-label", text: opts.label });
+		row.createSpan({
+			cls: "bookmarker-tree-label",
+			text: opts.label,
+			attr: { title: opts.label },
+		});
 		row.createSpan({ cls: "bookmarker-tree-count", text: String(opts.count) });
 		if (opts.onAdd) {
 			const addLabel = t("New subcategory");
@@ -1959,6 +2102,7 @@ export class BookmarkView extends ItemView {
 
 		const refresh = header.createEl("button", { cls: "bookmarker-toolbar-btn", text: t("Refresh") });
 		refresh.addEventListener("click", () => this.rebuild());
+		this.renderAddBookmarkControl(header, undefined);
 
 		const tree = this.categoryTree();
 
@@ -2523,10 +2667,166 @@ export class BookmarkView extends ItemView {
 			this.rebuild();
 		});
 
+		this.renderAddBookmarkControl(toolbar, this.addBookmarkFolder());
+
 		this.countEl = toolbar.createSpan({ cls: "bookmarker-count" });
 
 		this.tagSectionEl = containerEl.createDiv({ cls: "bookmarker-tag-section" });
 		this.renderTagSection();
+	}
+
+	/** Destination folder for quick-add: the focused category, unless in a non-category drilldown. */
+	private addBookmarkFolder(): string | undefined {
+		if (this.domainFilter || this.relatedTo) return undefined;
+		return this.activeCategory ?? undefined;
+	}
+
+	/** Toolbar "Add bookmark" button with a Raindrop-style inline URL popover. */
+	private renderAddBookmarkControl(toolbar: HTMLElement, folder: string | undefined): void {
+		this.addPopoverCleanup?.();
+		this.addPopoverCleanup = null;
+
+		const addBtn = toolbar.createEl("button", {
+			cls: "bookmarker-toolbar-btn bookmarker-add-btn mod-cta",
+			text: `＋ ${t("Add bookmark")}`,
+			attr: {
+				type: "button",
+				"aria-haspopup": "dialog",
+				"aria-expanded": "false",
+			},
+		});
+		const popover = toolbar.createDiv({
+			cls: "bookmarker-add-popover bookmarker-hidden",
+			attr: { role: "dialog", "aria-label": t("Add bookmark") },
+		});
+		popover.createDiv({ cls: "bookmarker-add-label", text: t("URL") });
+		const input = popover.createEl("input", {
+			cls: "bookmarker-add-input",
+			attr: {
+				type: "url",
+				placeholder: "https://",
+				"aria-label": t("URL"),
+				autocomplete: "off",
+				spellcheck: "false",
+			},
+		});
+		const errorEl = popover.createDiv({ cls: "bookmarker-add-error" });
+		const actions = popover.createDiv({ cls: "bookmarker-add-actions" });
+		const cancelBtn = actions.createEl("button", {
+			cls: "bookmarker-toolbar-btn",
+			text: t("Cancel"),
+			attr: { type: "button" },
+		});
+		const submitBtn = actions.createEl("button", {
+			cls: "bookmarker-toolbar-btn bookmarker-add-submit mod-cta",
+			text: t("Add"),
+			attr: { type: "button" },
+		});
+		const doc = popover.ownerDocument;
+		const win = doc.defaultView ?? window;
+		let loading = false;
+		let detachDocListeners: (() => void) | null = null;
+		const detach = (): void => {
+			detachDocListeners?.();
+			detachDocListeners = null;
+		};
+
+		const close = (restoreFocus = false): void => {
+			popover.addClass("bookmarker-hidden");
+			addBtn.setAttribute("aria-expanded", "false");
+			detach();
+			if (restoreFocus) addBtn.focus();
+		};
+
+		const open = (): void => {
+			errorEl.setText("");
+			popover.removeClass("bookmarker-hidden");
+			addBtn.setAttribute("aria-expanded", "true");
+			detach();
+			const onDocPointerDown = (event: PointerEvent): void => {
+				const target = event.target;
+				if (
+					target instanceof Node &&
+					(popover.contains(target) || addBtn.contains(target))
+				) {
+					return;
+				}
+				close();
+			};
+			const onDocKeyDown = (event: KeyboardEvent): void => {
+				if (event.key !== "Escape") return;
+				event.preventDefault();
+				close(true);
+			};
+			doc.addEventListener("pointerdown", onDocPointerDown, true);
+			doc.addEventListener("keydown", onDocKeyDown);
+			detachDocListeners = () => {
+				doc.removeEventListener("pointerdown", onDocPointerDown, true);
+				doc.removeEventListener("keydown", onDocKeyDown);
+			};
+			this.addPopoverCleanup = detach;
+			win.setTimeout(() => {
+				if (!popover.classList.contains("bookmarker-hidden")) {
+					input.focus();
+					input.select();
+				}
+			}, 0);
+		};
+
+		const submit = (): void => {
+			if (loading) return;
+			const candidate = normalizeHttpUrlInput(input.value);
+			if (!candidate) {
+				errorEl.setText(t("Enter a valid HTTP(s) URL."));
+				input.focus();
+				return;
+			}
+			input.value = candidate;
+			errorEl.setText("");
+			loading = true;
+			input.disabled = true;
+			cancelBtn.disabled = true;
+			submitBtn.disabled = true;
+			submitBtn.setText(t("Adding…"));
+			void (async () => {
+				let saved = false;
+				try {
+					saved = await captureBookmark(this.plugin, candidate, {
+						folder,
+						openNote: false,
+					});
+				} catch {
+					saved = false;
+				} finally {
+					loading = false;
+					input.disabled = false;
+					cancelBtn.disabled = false;
+					submitBtn.disabled = false;
+					submitBtn.setText(t("Add"));
+				}
+				if (saved) {
+					input.value = "";
+					close();
+					this.refreshData();
+				} else if (!popover.classList.contains("bookmarker-hidden")) {
+					input.focus();
+					input.select();
+				}
+			})();
+		};
+
+		addBtn.addEventListener("click", () => {
+			if (popover.classList.contains("bookmarker-hidden")) open();
+			else close(true);
+		});
+		input.addEventListener("input", () => errorEl.setText(""));
+		input.addEventListener("keydown", (event) => {
+			if (event.key !== "Enter") return;
+			event.preventDefault();
+			submit();
+		});
+		submitBtn.addEventListener("click", submit);
+		cancelBtn.addEventListener("click", () => close(true));
 	}
 
 	/**
