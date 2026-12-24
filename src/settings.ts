@@ -21,6 +21,7 @@ import {
 	AgentConfigKind,
 	buildAgentConfigText,
 } from "./api/mcp-config";
+import { addBookmarkerToClient, detectClient } from "./api/client-setup";
 import { ModelSuggestModal } from "./model-suggest";
 import { testRaindropToken } from "./raindrop";
 import { hashPassword, SetPasswordModal } from "./password-modal";
@@ -735,12 +736,16 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 					return;
 				}
 				new Notice(t("Bookmarker: bridge script installed. Restart your MCP server to load it."));
-				await refreshBridgeDesc();
+				this.render();
 			}),
 		);
 		void refreshBridgeDesc();
 
-		const genericSetting = new Setting(containerEl)
+		this.renderAgentConnections(containerEl);
+
+		const details = containerEl.createEl("details", { cls: "bookmarker-agent-manual" });
+		details.createEl("summary", { text: t("Manual setup / other clients") });
+		const genericSetting = new Setting(details)
 			.setName(t("Generic MCP config"))
 			.setDesc(
 				t(
@@ -758,7 +763,7 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			}),
 		);
 
-		const clientSetting = new Setting(containerEl)
+		const clientSetting = new Setting(details)
 			.setName(t("Client presets"))
 			.setDesc(
 				t(
@@ -775,6 +780,112 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 				await this.copyAgentConfig("claudeCli", t("Claude Code command copied."));
 			}),
 		);
+	}
+
+	/** One-click registration into detected local MCP clients via their own CLIs. */
+	private renderAgentConnections(containerEl: HTMLElement): void {
+		new Setting(containerEl).setName(t("Connect a local Agent")).setHeading();
+		containerEl.createEl("p", {
+			cls: "bookmarker-agent-connect-hint",
+			text: t(
+				"One-click writes Bookmarker into the client's own MCP config. Never paste configuration into the chat box: an Agent can only use tools that its client has already loaded. After adding, restart the client or reload its MCP servers, then simply ask it to use Bookmarker.",
+			),
+		});
+		const rowsEl = containerEl.createDiv({ cls: "bookmarker-agent-clients" });
+		const renderRows = async (): Promise<void> => {
+			rowsEl.empty();
+			const token = readAgentToken(this.app);
+			const port = this.plugin.settings.agentApiPort;
+			const state = await this.plugin.getAgentBridgeState();
+			const scriptPath = this.absoluteBridgePath(state.relativePath);
+			const endpoint = { scriptPath, apiUrl: `http://127.0.0.1:${port}`, token: token || "" };
+			const detections = await Promise.all([detectClient("opencode"), detectClient("claude")]);
+			for (const detection of detections) {
+				const row = new Setting(rowsEl).setName(detection.name);
+				if (!detection.cliFound) {
+					row.setDesc(
+						t(
+							"{client} CLI was not detected on this machine. If the client is installed elsewhere, use the manual setup below.",
+							{ client: detection.name },
+						),
+					);
+				} else if (detection.configured) {
+					row.setDesc(
+						t(
+							"Configured: {line}. Updating rewrites the bookmarker entry with the current URL, token and bridge script.",
+							{ line: detection.statusLine || "bookmarker" },
+						),
+					);
+				} else {
+					row.setDesc(
+						t(
+							"{client} detected; Bookmarker is not added yet. Add it once below, then restart {client} or reload its MCP servers.",
+							{ client: detection.name },
+						),
+					);
+				}
+				row.addButton((button) => {
+					button.setButtonText(
+						detection.configured
+							? t("Update {client}", { client: detection.name })
+							: t("Add to {client}", { client: detection.name }),
+					);
+					if (!detection.cliFound) {
+						button.setDisabled(true);
+						return;
+					}
+					button.setCta();
+					button.onClick(async () => {
+						if (!token) {
+							new Notice(t("Enable the Agent API first to generate a token."));
+							return;
+						}
+						if (!state.available || !state.installed) {
+							new Notice(
+								t("Install the bridge script first, then add Bookmarker to {client}.", {
+									client: detection.name,
+								}),
+							);
+							return;
+						}
+						if (!/^(?:[A-Za-z]:[\\/]|\/)/.test(scriptPath)) {
+							new Notice(t("Could not resolve the vault's absolute path. Use the manual setup below."));
+							return;
+						}
+						button.setDisabled(true);
+						const result = await addBookmarkerToClient(detection.kind, endpoint);
+						button.setDisabled(false);
+						if (!result.ok) {
+							new Notice(
+								t("Bookmarker: could not add to {client} — {reason}", {
+									client: detection.name,
+									reason: result.message,
+								}),
+							);
+							return;
+						}
+						new Notice(
+							t(
+								"Bookmarker: added to {client}. Restart {client} (or reload its MCP servers), then just ask it to use Bookmarker — no config needs to be pasted into the chat.",
+								{ client: detection.name },
+							),
+						);
+						await renderRows();
+					});
+				});
+			}
+			if (!token || !state.available || !state.installed) {
+				rowsEl.createEl("p", {
+					cls: "bookmarker-setting-warning",
+					text: !token
+						? t("Enable the Agent API toggle first; then the add buttons become usable.")
+						: !state.available
+							? t("This build does not embed the bridge script; use the manual setup below.")
+							: t("Install/update the bridge script first; then the add buttons become usable."),
+				});
+			}
+		};
+		void renderRows();
 	}
 
 	private async copyAgentConfig(kind: AgentConfigKind, successMessage: string): Promise<void> {

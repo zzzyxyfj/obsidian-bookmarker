@@ -202,10 +202,12 @@ image: "[[_bookmarks/_assets/The article title.png]]"
 
 1. 在 **设置 → Bookmarker → Agent 接口** 打开 **启用本机 Agent 接口**（需要 Obsidian 1.11.4+ 且桌面端密钥库可用；不可用时接口拒绝启用，不会明文降级）。
 2. 点击 **安装/更新桥接脚本**，状态会显示已安装版本。首次连接前需要本机有 **Node.js 20 或更新版本**。
-3. 设置页不再假设只有一种“MCP 配置”：**MCP 没有跨客户端统一的配置文件格式**，所以提供两层——先点 **复制 stdio 描述** 拿到所有 stdio 客户端都需要的 `command` / `args` / `env`；需要现成片段时再用 **复制 mcpServers 配置**、**复制 OpenCode 配置** 或 **复制 Claude Code 命令**。配置里已自动填好端口、桥接脚本绝对路径和 Token。
-4. 重启对应的 MCP server / Agent 会话。安装或更新桥接脚本、重新生成 Token 之后都需要重启 MCP server（Token 轮换后还要更新配置）。
+3. 在 **连接本机 Agent** 区域，插件会检测本机已安装的 OpenCode / Claude Code CLI：直接点 **添加到 OpenCode**（或 **更新 OpenCode 配置**）等按钮，插件会调用客户端自己的 `opencode mcp add` / `claude mcp add` 写入全局 MCP 配置（端口、桥接脚本绝对路径、Token 自动填好），不需要手工复制；也可展开 **手动配置 / 其他客户端** 复制片段。
+4. 重启对应客户端（或在 OpenCode 中打开 `/mcps` 重新加载 MCP 服务）。**不要把配置 JSON 粘贴到 Agent 的聊天框里**——Agent 只能使用其客户端已经加载的 MCP 工具，配置必须写入客户端的 MCP 配置；添加成功后直接对 Agent 说“用 Bookmarker 把这些 URL 收进来”即可。
 
-#### 通用 stdio 描述（任何支持本地 stdio MCP 的客户端都适用）
+> 如果你的客户端没有出现在一键列表里，展开设置页的 **手动配置 / 其他客户端**，或参考下方各客户端放法。安装/更新桥接脚本、重新生成 Token 或修改端口后，需要重新点一次更新按钮（或更新手动配置）并重启 MCP server。
+
+#### 手动配置：通用 stdio 描述（任何支持本地 stdio MCP 的客户端都适用）
 
 设置页 **复制 stdio 描述** 生成的就是这段，按各客户端文档把它放进 `command` / `args` / `env` 即可：
 

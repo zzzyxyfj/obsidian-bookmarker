@@ -59,8 +59,11 @@ image download/fallback → classify → review modal → write note into chosen
   persisted. Do not lower `minAppVersion` below 1.11.4 without a fallback.
 - Never use `fetch`, Node modules, or hardcode `.obsidian` (see HTTP/DOM/File rules above).
 - All user-facing strings go through `t()` from `src/i18n.ts` (add the Chinese entry too).
-- Agent API server is the ONE exception to the no-Node-module rule, and only in desktop
-  `src/api/server.ts`: `http` is lazily loaded inside `start()` via `window.require("http")`;
+- Agent API server is the ONE exception to the no-Node-module rule, and only in desktop-only code:
+  - `src/api/server.ts` lazily loads `http` inside `start()` via `window.require("http")`;
+  - `src/api/client-setup.ts` lazily loads `child_process` / `fs` / `path` / `os` inside
+    functions via `window.require` to call `opencode mcp add` / `claude mcp add` when the user
+    clicks a detected-client install button.
   `src/` must never statically import Node builtins (only `import type`). Outbound HTTP still
   uses `requestUrl`. `agent/` is a separate Node package and not subject to plugin constraints.
 - `src/api/` strings are English agent-facing API/tool messages (not `t()`); user-visible

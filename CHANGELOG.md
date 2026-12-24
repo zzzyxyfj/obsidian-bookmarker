@@ -3,6 +3,16 @@
 All notable changes to Bookmarker are documented here. Versions follow the plugin's own
 `manifest.json`/`versions.json`, released by tag through `.github/workflows/release.yml`.
 
+## Unreleased (after 0.3.0)
+
+### Added
+- **One-click MCP client registration**: Settings → Agent API → Connect a local Agent detects locally installed OpenCode / Claude Code CLIs and writes Bookmarker into their global MCP config via `opencode mcp add` / `claude mcp add` (no manual config copying). Token rotation/port change can be refreshed with the Update button.
+- Manual setup (portable stdio descriptor, `mcpServers`, OpenCode V2, Claude Code command) is moved into a collapsed "Manual setup / other clients" section with a clear warning that config must not be pasted into an Agent chat.
+- `src/api/client-setup.ts` desktop-only helper (+ tests). README zh/en rewritten with per-step one-click flow and per-client config table (Claude Code/Desktop, Cursor/Cline/Windsurf, OpenCode, VS Code, Codex).
+
+### Fixed
+- The earlier "generic MCP JSON" shape mixed OpenCode's config into `mcpServers`; `mcpServers` now uses the standard `command`/`args`/`env` shape.
+
 ## 0.3.0 — 2026-12-24
 
 ### Added

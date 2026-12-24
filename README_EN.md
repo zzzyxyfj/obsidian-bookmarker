@@ -204,10 +204,14 @@ For the workflow "Obsidian is open; let a local Agent (OpenCode, Claude Code, et
 
 1. Enable **Enable local Agent API** under **Settings → Bookmarker → Agent API** (requires desktop Obsidian 1.11.4+ with a working Keychain; if the Keychain is unavailable the API refuses to start rather than falling back to plaintext).
 2. Click **Install / update bridge script**. The machine running the MCP client needs **Node.js 20+**.
-3. MCP has no single config-file format across clients, so settings offers two layers: **Copy stdio descriptor** gives the portable `command` / `args` / `env` every stdio client needs; ready-made snippets are **Copy mcpServers JSON**, **Copy OpenCode config** and **Copy Claude Code command**. Port, absolute bridge script path and token are filled in.
-4. Restart the MCP server / Agent session. After rotating the token or updating the bridge script, update the config if needed and restart the MCP server again.
+3. In **Connect a local Agent**, the plugin detects locally installed OpenCode / Claude Code CLIs. Click **Add to OpenCode** (or **Update OpenCode**) and it invokes that client's own `opencode mcp add` / `claude mcp add` to write the global MCP config with the current port, absolute bridge path and token — no manual copy/paste. Other clients are under the collapsed **Manual setup / other clients** section.
+4. Restart the client (or run `/mcps` in OpenCode to reload MCP servers). **Never paste the config JSON into the Agent's chat box** — an Agent can only call MCP tools already loaded by its client; the configuration has to live in the client's MCP config. Once added, just ask the Agent to use Bookmarker.
 
-#### Portable stdio descriptor (works for any local stdio MCP client)
+> If your client is not listed for one-click setup, expand **Manual setup / other clients** or use the per-client table below. After installing/updating the bridge script, rotating the token or changing the port, click the update button again (or refresh the manual config) and restart the MCP server.
+
+#### Manual setup: portable stdio descriptor (works for any local stdio MCP client)
+
+Settings → **Copy stdio descriptor** produces this; map it into `command` / `args` / `env` per your client's docs:
 
 ```json
 {

@@ -572,6 +572,31 @@ const zh: Record<string, string> = {
 		"两种当前客户端格式的快捷方式：OpenCode（V2 mcp.servers 配置）与 Claude Code CLI 添加命令。其他客户端请用上面的通用 stdio 描述并参考对应客户端文档。",
 	"Copy Claude Code command": "复制 Claude Code 命令",
 	"Claude Code command copied.": "Claude Code 命令已复制。",
+	"Manual setup / other clients": "手动配置 / 其他客户端",
+	"Connect a local Agent": "连接本机 Agent",
+	"One-click writes Bookmarker into the client's own MCP config. Never paste configuration into the chat box: an Agent can only use tools that its client has already loaded. After adding, restart the client or reload its MCP servers, then simply ask it to use Bookmarker.":
+		"一键把 Bookmarker 写入客户端自己的 MCP 配置。不要把配置粘贴到聊天框里：Agent 只能使用其客户端已经加载的工具。添加后重启客户端或重新加载 MCP 服务，然后直接让 Agent 使用 Bookmarker 即可。",
+	"{client} CLI was not detected on this machine. If the client is installed elsewhere, use the manual setup below.":
+		"本机未检测到 {client} CLI。如果客户端装在别处，请使用下方的「手动配置 / 其他客户端」。",
+	"Configured: {line}. Updating rewrites the bookmarker entry with the current URL, token and bridge script.":
+		"已配置：{line}。点击更新会用当前 URL、Token 和桥接脚本重写 bookmarker 条目。",
+	"{client} detected; Bookmarker is not added yet. Add it once below, then restart {client} or reload its MCP servers.":
+		"已检测到 {client}，但尚未添加 Bookmarker。点下面的按钮添加一次，然后重启 {client} 或重新加载其 MCP 服务。",
+	"Update {client}": "更新 {client} 配置",
+	"Add to {client}": "添加到 {client}",
+	"Install the bridge script first, then add Bookmarker to {client}.":
+		"请先安装/更新桥接脚本，再添加到 {client}。",
+	"Could not resolve the vault's absolute path. Use the manual setup below.":
+		"无法获取仓库的绝对路径，请使用下方的手动配置。",
+	"Bookmarker: could not add to {client} — {reason}": "Bookmarker：添加到 {client} 失败 — {reason}",
+	"Bookmarker: added to {client}. Restart {client} (or reload its MCP servers), then just ask it to use Bookmarker — no config needs to be pasted into the chat.":
+		"Bookmarker：已添加到 {client}。重启 {client}（或重新加载其 MCP 服务）后直接让 Agent 使用 Bookmarker 即可，不需要把配置粘贴到聊天框。",
+	"Enable the Agent API toggle first; then the add buttons become usable.":
+		"请先打开“启用本机 Agent 接口”，然后添加按钮才可用。",
+	"This build does not embed the bridge script; use the manual setup below.":
+		"此构建未内嵌桥接脚本，请使用下方的手动配置。",
+	"Install/update the bridge script first; then the add buttons become usable.":
+		"请先安装/更新桥接脚本，然后添加按钮才可用。",
 };
 
 let currentLanguage: Language = "en";

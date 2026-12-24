@@ -699,3 +699,24 @@
 	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);
 }
+
+/* Agent API client rows + collapsible manual config */
+.bookmarker-agent-connect-hint {
+	margin: 0 0 8px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+.bookmarker-agent-clients {
+	margin-bottom: 8px;
+}
+.bookmarker-agent-manual {
+	margin-top: 8px;
+	border-top: 1px solid var(--background-modifier-border);
+	padding-top: 8px;
+}
+.bookmarker-agent-manual > summary {
+	cursor: pointer;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	margin-bottom: 4px;
+}
