@@ -17,6 +17,10 @@ import {
 	testClassifierConnection,
 } from "./classifier";
 import { readAgentToken, readSecret } from "./secrets";
+import {
+	AgentConfigKind,
+	buildAgentConfigText,
+} from "./api/mcp-config";
 import { ModelSuggestModal } from "./model-suggest";
 import { testRaindropToken } from "./raindrop";
 import { hashPassword, SetPasswordModal } from "./password-modal";
@@ -736,31 +740,63 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 		);
 		void refreshBridgeDesc();
 
-		const configSetting = new Setting(containerEl)
-			.setName(t("Agent configs"))
+		const genericSetting = new Setting(containerEl)
+			.setName(t("Generic MCP config"))
 			.setDesc(
 				t(
-					"Copy a ready-to-paste MCP config. The token has full bookmark read/write/delete access on this machine — never commit it to a repository.",
+					"MCP clients do not share one config file format. Copy the portable stdio descriptor (command, args, env) for any client, or the mcpServers JSON used by Claude Desktop, Claude Code, Cursor, Cline, Windsurf and others. The token has full bookmark read/write/delete access on this machine — never commit it.",
 				),
 			);
-		configSetting.addButton((button) =>
+		genericSetting.addButton((button) =>
+			button.setButtonText(t("Copy stdio descriptor")).onClick(async () => {
+				await this.copyAgentConfig("stdio", t("Stdio descriptor copied."));
+			}),
+		);
+		genericSetting.addButton((button) =>
+			button.setButtonText(t("Copy mcpServers JSON")).onClick(async () => {
+				await this.copyAgentConfig("mcpServers", t("mcpServers config copied."));
+			}),
+		);
+
+		const clientSetting = new Setting(containerEl)
+			.setName(t("Client presets"))
+			.setDesc(
+				t(
+					"Shortcuts for two current client formats: OpenCode (V2 mcp.servers config) and the Claude Code CLI add command. For any other client use the generic stdio descriptor above with that client's documentation.",
+				),
+			);
+		clientSetting.addButton((button) =>
 			button.setButtonText(t("Copy OpenCode config")).onClick(async () => {
-				const cfg = await this.buildAgentConfig("opencode");
-				if (cfg) await this.copyToClipboard(cfg, t("OpenCode MCP config copied."));
+				await this.copyAgentConfig("opencode", t("OpenCode MCP config copied."));
 			}),
 		);
-		configSetting.addButton((button) =>
-			button.setButtonText(t("Copy Claude Code config")).onClick(async () => {
-				const cfg = await this.buildAgentConfig("claude");
-				if (cfg) await this.copyToClipboard(cfg, t("Claude Code MCP config copied."));
+		clientSetting.addButton((button) =>
+			button.setButtonText(t("Copy Claude Code command")).onClick(async () => {
+				await this.copyAgentConfig("claudeCli", t("Claude Code command copied."));
 			}),
 		);
-		configSetting.addButton((button) =>
-			button.setButtonText(t("Copy generic MCP JSON")).onClick(async () => {
-				const cfg = await this.buildAgentConfig("generic");
-				if (cfg) await this.copyToClipboard(cfg, t("MCP JSON copied."));
-			}),
-		);
+	}
+
+	private async copyAgentConfig(kind: AgentConfigKind, successMessage: string): Promise<void> {
+		const token = readAgentToken(this.app);
+		if (!token) {
+			new Notice(t("Enable the Agent API first to generate a token."));
+			return;
+		}
+		const port = this.plugin.settings.agentApiPort;
+		const state = await this.plugin.getAgentBridgeState();
+		const scriptPath = this.absoluteBridgePath(state.relativePath);
+		if (!state.available) {
+			new Notice(t("This build does not embed the bridge script; download bookmarker-agent-<version>.mjs from the release and edit the path in the config."));
+		} else if (!state.installed) {
+			new Notice(t("Bridge script is not installed yet; use 'Install bridge script' before starting your Agent."));
+		}
+		const text = buildAgentConfigText(kind, {
+			scriptPath,
+			apiUrl: `http://127.0.0.1:${port}`,
+			token,
+		});
+		await this.copyToClipboard(text, successMessage);
 	}
 
 	private async copyToClipboard(text: string, successMessage: string): Promise<void> {
@@ -778,54 +814,6 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 		if (!base) return `<vault>/${relativePath}`;
 		const sep = base.includes("\\") ? "\\" : "/";
 		return `${base.replace(/[\\/]+$/, "")}${sep}${relativePath.replace(/\//g, sep)}`;
-	}
-
-	private async buildAgentConfig(kind: "opencode" | "claude" | "generic"): Promise<string | null> {
-		const token = readAgentToken(this.app);
-		if (!token) {
-			new Notice(t("Enable the Agent API first to generate a token."));
-			return null;
-		}
-		const port = this.plugin.settings.agentApiPort;
-		const state = await this.plugin.getAgentBridgeState();
-		const scriptPath = this.absoluteBridgePath(state.relativePath);
-		const url = `http://127.0.0.1:${port}`;
-		if (!state.available) {
-			new Notice(t("This build does not embed the bridge script; download bookmarker-agent-<version>.mjs from the release and edit the path in the config."));
-		} else if (!state.installed) {
-			new Notice(t("Bridge script is not installed yet; use 'Install bridge script' before starting your Agent."));
-		}
-		if (kind === "claude") {
-			return JSON.stringify(
-				{
-					mcpServers: {
-						bookmarker: {
-							command: "node",
-							args: [scriptPath],
-							env: { BOOKMARKER_API_URL: url, BOOKMARKER_API_TOKEN: token },
-						},
-					},
-				},
-				null,
-				2,
-			);
-		}
-		const server = {
-			type: "local",
-			command: ["node", scriptPath],
-			environment: { BOOKMARKER_API_URL: url, BOOKMARKER_API_TOKEN: token },
-		};
-		if (kind === "opencode") {
-			return JSON.stringify(
-				{
-					$schema: "https://opencode.ai/config.json",
-					mcp: { servers: { bookmarker: server } },
-				},
-				null,
-				2,
-			);
-		}
-		return JSON.stringify({ mcpServers: { bookmarker: server } }, null, 2);
 	}
 
 	/** Claude (Anthropic Messages API, official or an Anthropic-compatible endpoint). */

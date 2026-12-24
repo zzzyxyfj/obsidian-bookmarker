@@ -560,6 +560,18 @@ const zh: Record<string, string> = {
 	"Click again to confirm rotation": "再次点击确认重新生成",
 	"Existing Agent configs stop working until you paste the new token and restart the MCP server. Click again to confirm.":
 		"在粘贴新 Token 并重启 MCP server 之前，现有 Agent 配置会失效。再次点击以确认。",
+	"Generic MCP config": "通用 MCP 配置",
+	"MCP clients do not share one config file format. Copy the portable stdio descriptor (command, args, env) for any client, or the mcpServers JSON used by Claude Desktop, Claude Code, Cursor, Cline, Windsurf and others. The token has full bookmark read/write/delete access on this machine — never commit it.":
+		"MCP 客户端没有统一的配置文件格式。可复制可移植的 stdio 描述（command、args、env）适配任意客户端，或复制 Claude Desktop、Claude Code、Cursor、Cline、Windsurf 等使用的 mcpServers JSON。Token 拥有本机书签读写删权限，切勿提交到版本库。",
+	"Copy stdio descriptor": "复制 stdio 描述",
+	"Stdio descriptor copied.": "stdio 描述已复制。",
+	"Copy mcpServers JSON": "复制 mcpServers 配置",
+	"mcpServers config copied.": "mcpServers 配置已复制。",
+	"Client presets": "常见客户端预设",
+	"Shortcuts for two current client formats: OpenCode (V2 mcp.servers config) and the Claude Code CLI add command. For any other client use the generic stdio descriptor above with that client's documentation.":
+		"两种当前客户端格式的快捷方式：OpenCode（V2 mcp.servers 配置）与 Claude Code CLI 添加命令。其他客户端请用上面的通用 stdio 描述并参考对应客户端文档。",
+	"Copy Claude Code command": "复制 Claude Code 命令",
+	"Claude Code command copied.": "Claude Code 命令已复制。",
 };
 
 let currentLanguage: Language = "en";

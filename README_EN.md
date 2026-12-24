@@ -204,8 +204,71 @@ For the workflow "Obsidian is open; let a local Agent (OpenCode, Claude Code, et
 
 1. Enable **Enable local Agent API** under **Settings → Bookmarker → Agent API** (requires desktop Obsidian 1.11.4+ with a working Keychain; if the Keychain is unavailable the API refuses to start rather than falling back to plaintext).
 2. Click **Install / update bridge script**. The machine running the MCP client needs **Node.js 20+**.
-3. Click **Copy OpenCode config** or **Copy Claude Code config** and paste it into your client (port, absolute script path and token are filled in). OpenCode uses `mcp.servers` (V2 config); Claude Code uses `mcpServers` / `.mcp.json`.
+3. MCP has no single config-file format across clients, so settings offers two layers: **Copy stdio descriptor** gives the portable `command` / `args` / `env` every stdio client needs; ready-made snippets are **Copy mcpServers JSON**, **Copy OpenCode config** and **Copy Claude Code command**. Port, absolute bridge script path and token are filled in.
 4. Restart the MCP server / Agent session. After rotating the token or updating the bridge script, update the config if needed and restart the MCP server again.
+
+#### Portable stdio descriptor (works for any local stdio MCP client)
+
+```json
+{
+  "command": "node",
+  "args": ["D:\\vault\\.obsidian\\plugins\\bookmarker\\agent\\mcp.mjs"],
+  "env": {
+    "BOOKMARKER_API_URL": "http://127.0.0.1:27125",
+    "BOOKMARKER_API_TOKEN": "<token copied from settings>"
+  }
+}
+```
+
+#### Where each client wants it (common formats as of today; check your client's docs)
+
+| Client | File / shape | Copy / use |
+|---|---|---|
+| Claude Code | `.mcp.json`, `~/.claude.json`, or `claude mcp add ...`; shape `mcpServers.<name>` | **Copy Claude Code command** (`claude mcp add --env ... --transport stdio bookmarker -- node "…"`) or **Copy mcpServers JSON** |
+| Claude Desktop | `claude_desktop_config.json`; shape `mcpServers.<name>` | **Copy mcpServers JSON** |
+| Cursor / Cline / Windsurf | Cursor `~/.cursor/mcp.json` (or project `.cursor/mcp.json`), etc.; shape `mcpServers.<name>` | **Copy mcpServers JSON** |
+| OpenCode (current V2 docs) | `opencode.json`; shape `mcp.servers.<name>` with `type: "local"`, `command` array, `environment` | **Copy OpenCode config** (older OpenCode builds using `mcp.<name>`: place the same server object under the old key) |
+| VS Code / Copilot | `.vscode/mcp.json` or user `mcp.json`; shape `servers.<name>`, `type: "stdio"` | Put the stdio descriptor's `command` / `args` / `env` under `servers.bookmarker` |
+| OpenAI Codex | `~/.codex/config.toml`; `[mcp_servers.bookmarker]` table with `command` / `args` / env fields per Codex docs | Use the stdio descriptor fields |
+
+`mcpServers` example (Claude Desktop / Claude Code / Cursor / Cline / Windsurf, etc.):
+
+```json
+{
+  "mcpServers": {
+    "bookmarker": {
+      "command": "node",
+      "args": ["D:\\vault\\.obsidian\\plugins\\bookmarker\\agent\\mcp.mjs"],
+      "env": {
+        "BOOKMARKER_API_URL": "http://127.0.0.1:27125",
+        "BOOKMARKER_API_TOKEN": "<token copied from settings>"
+      }
+    }
+  }
+}
+```
+
+OpenCode example (current official V2 `mcp.servers` shape):
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "bookmarker": {
+        "type": "local",
+        "command": ["node", "D:\\vault\\.obsidian\\plugins\\bookmarker\\agent\\mcp.mjs"],
+        "environment": {
+          "BOOKMARKER_API_URL": "http://127.0.0.1:27125",
+          "BOOKMARKER_API_TOKEN": "<token copied from settings>"
+        }
+      }
+    }
+  }
+}
+```
+
+> Mainstream open-source MCP servers (Playwright MCP, Chrome DevTools MCP, Context7, mcpvault, GitHub MCP Server) follow the same pattern: one portable JSON / npm command snippet plus per-client docs, CLI install commands or deep links. So this plugin treats the stdio descriptor as the portable layer and only ships two common presets.
 
 ### The 14 MCP tools
 

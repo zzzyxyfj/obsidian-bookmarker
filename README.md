@@ -202,41 +202,73 @@ image: "[[_bookmarks/_assets/The article title.png]]"
 
 1. 在 **设置 → Bookmarker → Agent 接口** 打开 **启用本机 Agent 接口**（需要 Obsidian 1.11.4+ 且桌面端密钥库可用；不可用时接口拒绝启用，不会明文降级）。
 2. 点击 **安装/更新桥接脚本**，状态会显示已安装版本。首次连接前需要本机有 **Node.js 20 或更新版本**。
-3. 点 **复制 OpenCode 配置** 或 **复制 Claude Code 配置**，把内容粘贴到对应配置文件；配置里已包含端口、桥接脚本绝对路径和 Token。
-   - OpenCode 示例（`opencode.json`，写入 `mcp.servers`）：
-     ```jsonc
-     {
-       "$schema": "https://opencode.ai/config.json",
-       "mcp": {
-         "servers": {
-           "bookmarker": {
-             "type": "local",
-             "command": ["node", "D:\\vault\\.obsidian\\plugins\\bookmarker\\agent\\mcp.mjs"],
-             "environment": {
-               "BOOKMARKER_API_URL": "http://127.0.0.1:27125",
-               "BOOKMARKER_API_TOKEN": "<从设置页复制的 token>"
-             }
-           }
-         }
-       }
-     }
-     ```
-   - Claude Code 示例（`.mcp.json` 或 `claude mcp add`）：
-     ```json
-     {
-       "mcpServers": {
-         "bookmarker": {
-           "command": "node",
-           "args": ["D:\\vault\\.obsidian\\plugins\\bookmarker\\agent\\mcp.mjs"],
-           "env": {
-             "BOOKMARKER_API_URL": "http://127.0.0.1:27125",
-             "BOOKMARKER_API_TOKEN": "<从设置页复制的 token>"
-           }
-         }
-       }
-     }
-     ```
+3. 设置页不再假设只有一种“MCP 配置”：**MCP 没有跨客户端统一的配置文件格式**，所以提供两层——先点 **复制 stdio 描述** 拿到所有 stdio 客户端都需要的 `command` / `args` / `env`；需要现成片段时再用 **复制 mcpServers 配置**、**复制 OpenCode 配置** 或 **复制 Claude Code 命令**。配置里已自动填好端口、桥接脚本绝对路径和 Token。
 4. 重启对应的 MCP server / Agent 会话。安装或更新桥接脚本、重新生成 Token 之后都需要重启 MCP server（Token 轮换后还要更新配置）。
+
+#### 通用 stdio 描述（任何支持本地 stdio MCP 的客户端都适用）
+
+设置页 **复制 stdio 描述** 生成的就是这段，按各客户端文档把它放进 `command` / `args` / `env` 即可：
+
+```json
+{
+  "command": "node",
+  "args": ["D:\\vault\\.obsidian\\plugins\\bookmarker\\agent\\mcp.mjs"],
+  "env": {
+    "BOOKMARKER_API_URL": "http://127.0.0.1:27125",
+    "BOOKMARKER_API_TOKEN": "<从设置页复制的 token>"
+  }
+}
+```
+
+#### 各客户端放法（当前常见格式，具体以客户端文档为准）
+
+| 客户端 | 配置位置/形状 | 复制/写法 |
+|---|---|---|
+| Claude Code | `.mcp.json`、`~/.claude.json` 或 `claude mcp add ...`；形状 `mcpServers.<name>` | 设置页 **复制 Claude Code 命令**（`claude mcp add --env ... --transport stdio bookmarker -- node "…"`）或 **复制 mcpServers 配置** |
+| Claude Desktop | `claude_desktop_config.json`；形状 `mcpServers.<name>` | **复制 mcpServers 配置** |
+| Cursor / Cline / Windsurf | Cursor `~/.cursor/mcp.json`（或项目 `.cursor/mcp.json`）等；形状 `mcpServers.<name>` | **复制 mcpServers 配置** |
+| OpenCode（当前 V2 官方文档） | `opencode.json`；形状 `mcp.servers.<name>`，`type: "local"`、`command` 数组、`environment` | 设置页 **复制 OpenCode 配置**（旧版 OpenCode 使用 `mcp.<name>` 时，把同一个 server 对象放到旧格式下） |
+| VS Code / Copilot | `.vscode/mcp.json` 或用户 `mcp.json`；形状 `servers.<name>`，`type: "stdio"` | 用 **复制 stdio 描述** 的 `command` / `args` / `env` 填入 `servers.bookmarker` |
+| OpenAI Codex | `~/.codex/config.toml`；`[mcp_servers.bookmarker]` 表，`command` / `args` / `env` 按 Codex 官方文档的 MCP 配置填写 | 用 **复制 stdio 描述** 的字段；Codex 也支持 `codex mcp add bookmarker -- node "…"` 后补 env |
+
+`mcpServers` 示例（Claude Desktop / Claude Code / Cursor / Cline / Windsurf 等）：
+
+```json
+{
+  "mcpServers": {
+    "bookmarker": {
+      "command": "node",
+      "args": ["D:\\vault\\.obsidian\\plugins\\bookmarker\\agent\\mcp.mjs"],
+      "env": {
+        "BOOKMARKER_API_URL": "http://127.0.0.1:27125",
+        "BOOKMARKER_API_TOKEN": "<从设置页复制的 token>"
+      }
+    }
+  }
+}
+```
+
+OpenCode 示例（当前官方文档 V2 的 `mcp.servers` 形状）：
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "bookmarker": {
+        "type": "local",
+        "command": ["node", "D:\\vault\\.obsidian\\plugins\\bookmarker\\agent\\mcp.mjs"],
+        "environment": {
+          "BOOKMARKER_API_URL": "http://127.0.0.1:27125",
+          "BOOKMARKER_API_TOKEN": "<从设置页复制的 token>"
+        }
+      }
+    }
+  }
+}
+```
+
+> 说明：这不是本插件独有的问题——主流开源 MCP 服务（如 Playwright MCP、Chrome DevTools MCP、Context7、mcpvault、GitHub MCP Server）通常也是给出一个“通用 JSON 片段”再按客户端列不同配置（或提供各家的 CLI 安装命令 / 一键安装链接）。因此这里以 **stdio 描述为通用层**，`mcpServers` 与 OpenCode 只是两个常见预设；其他客户端按其文档套用 stdio 字段即可。
 
 ### 14 个 MCP 工具
 
