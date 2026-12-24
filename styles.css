@@ -722,6 +722,7 @@
 	height: 100%;
 	object-fit: cover;
 	display: block;
+	pointer-events: none;
 	-webkit-user-drag: none;
 }
 
@@ -902,6 +903,7 @@
 	height: 100%;
 	object-fit: cover;
 	display: block;
+	pointer-events: none;
 	-webkit-user-drag: none;
 }
 
