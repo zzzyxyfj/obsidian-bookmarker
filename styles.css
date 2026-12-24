@@ -386,8 +386,35 @@
 	color: var(--text-normal);
 }
 
+.bookmarker-tree-add {
+	flex: 0 0 16px;
+	width: 16px;
+	text-align: center;
+	color: var(--text-muted);
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 1;
+	opacity: 0;
+	cursor: pointer;
+	user-select: none;
+}
+
+.bookmarker-tree-row:hover .bookmarker-tree-add,
+.bookmarker-tree-row:focus-within .bookmarker-tree-add,
+.bookmarker-tree-add:hover {
+	opacity: 1;
+}
+
+.bookmarker-tree-add:hover {
+	color: var(--interactive-accent);
+}
+
 @media (hover: none) {
 	.bookmarker-tree-more {
+		opacity: 1;
+	}
+
+	.bookmarker-tree-add {
 		opacity: 1;
 	}
 }
@@ -738,6 +765,23 @@
 	opacity: 0.45;
 	transform: scale(0.92);
 	transform-origin: center;
+}
+
+/* Off-screen clone used as the smaller custom drag preview */
+.bookmarker-drag-ghost-wrapper {
+	position: fixed;
+	left: -10000px;
+	top: 0;
+	z-index: 9999;
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.bookmarker-drag-ghost {
+	margin: 0;
+	transform-origin: top left;
+	pointer-events: none;
+	opacity: 0.75;
 }
 
 .bookmarker-card-cover-empty {
@@ -1302,7 +1346,9 @@
 /* --- Tree sidebar expand / collapse all --- */
 .bookmarker-tree-actions {
 	display: flex;
-	gap: var(--size-2-2);
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--size-2-1) var(--size-2-2);
 	padding: var(--size-2-1) var(--size-2-3);
 }
 
@@ -1319,4 +1365,12 @@
 .bookmarker-tree-action:hover {
 	color: var(--text-normal);
 	text-decoration: underline;
+}
+
+.bookmarker-tree-action-primary {
+	color: var(--interactive-accent);
+}
+
+.bookmarker-tree-action-primary:hover {
+	color: var(--interactive-accent-hover, var(--interactive-accent));
 }

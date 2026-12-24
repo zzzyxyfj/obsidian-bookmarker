@@ -79,6 +79,8 @@ import type { FilterSnapshot } from "./saved-filters";
 export const BOOKMARK_VIEW_TYPE = "bookmarker-grid";
 const MAX_CARD_TAGS = 4;
 const MAX_RELATED = 50;
+/** Scale of the custom drag preview cloned from a bookmark card/list row. */
+const BOOKMARK_DRAG_GHOST_SCALE = 0.88;
 
 /** Raindrop-like board: a grid of cover cards for the saved bookmarks, fully interactive. */
 export class BookmarkView extends ItemView {
@@ -126,6 +128,8 @@ export class BookmarkView extends ItemView {
 	private draggingCategoryPath: string | null = null;
 	/** Bookmark note paths currently being dragged from the grid/list, if any. */
 	private draggingBookmarkPaths: string[] = [];
+	/** Off-screen clone passed to DataTransfer.setDragImage while dragging a bookmark. */
+	private dragGhostEl: HTMLElement | null = null;
 	private savedFilterSelectEl: HTMLSelectElement | null = null;
 	private tagSectionEl!: HTMLElement;
 	private countEl!: HTMLElement;
@@ -581,8 +585,14 @@ export class BookmarkView extends ItemView {
 			onSelect: () => this.selectTreeCategory(""),
 			dropCategoryPath: "",
 		});
+		const actions = sidebar.createDiv({ cls: "bookmarker-tree-actions" });
+		const newCategory = actions.createEl("button", {
+			cls: "bookmarker-tree-action bookmarker-tree-action-primary",
+			text: `＋ ${t("New category")}`,
+			attr: { type: "button", title: t("New category") },
+		});
+		newCategory.addEventListener("click", () => this.promptCreateCategory(""));
 		if (expandablePaths.length > 0) {
-			const actions = sidebar.createDiv({ cls: "bookmarker-tree-actions" });
 			const expandAll = actions.createEl("button", {
 				cls: "bookmarker-tree-action",
 				text: t("Expand all"),
@@ -614,6 +624,26 @@ export class BookmarkView extends ItemView {
 			cleanup.addEventListener("click", () => this.cleanUpEmptyCategories());
 		}
 
+		// Right-clicking blank space in the tree creates a top-level category.
+		sidebar.oncontextmenu = (event: MouseEvent) => {
+			const target = event.target;
+			if (
+				target instanceof Element &&
+				target.closest(".bookmarker-tree-row, .bookmarker-tree-actions, .bookmarker-tree-cleanup")
+			) {
+				return;
+			}
+			event.preventDefault();
+			const menu = new Menu();
+			menu.addItem((item) =>
+				item
+					.setTitle(t("New category"))
+					.setIcon("folder-plus")
+					.onClick(() => this.promptCreateCategory("")),
+			);
+			menu.showAtMouseEvent(event);
+		};
+
 		sidebar.scrollTop = scrollTop;
 	}
 
@@ -631,6 +661,7 @@ export class BookmarkView extends ItemView {
 			hasChildren,
 			expanded,
 			dropCategoryPath: node.path,
+			onAdd: () => this.promptCreateCategory(node.path),
 			onToggle: () => {
 				if (this.expandedTree.has(node.path)) this.expandedTree.delete(node.path);
 				else this.expandedTree.add(node.path);
@@ -659,6 +690,7 @@ export class BookmarkView extends ItemView {
 			onToggle?: () => void;
 			onSelect: () => void;
 			onMenu?: (event: MouseEvent) => void;
+			onAdd?: () => void;
 			/** Relative category path that accepts dragged bookmarks; "" is the root. Omit for non-targets. */
 			dropCategoryPath?: string;
 		},
@@ -683,6 +715,18 @@ export class BookmarkView extends ItemView {
 		renderCategoryIcon(iconEl, opts.icon);
 		row.createSpan({ cls: "bookmarker-tree-label", text: opts.label });
 		row.createSpan({ cls: "bookmarker-tree-count", text: String(opts.count) });
+		if (opts.onAdd) {
+			const addLabel = t("New subcategory");
+			const add = row.createSpan({
+				cls: "bookmarker-tree-add",
+				text: "+",
+				attr: { "aria-label": addLabel, title: addLabel },
+			});
+			add.addEventListener("click", (event) => {
+				event.stopPropagation();
+				opts.onAdd?.();
+			});
+		}
 		if (opts.onMenu) {
 			const moreLabel = t("More actions");
 			const more = row.createSpan({
@@ -808,6 +852,10 @@ export class BookmarkView extends ItemView {
 
 	private clearBookmarkDragState(): void {
 		this.draggingBookmarkPaths = [];
+		if (this.dragGhostEl) {
+			this.dragGhostEl.remove();
+			this.dragGhostEl = null;
+		}
 		this.clearTreeDropIndicators();
 	}
 
@@ -853,6 +901,44 @@ export class BookmarkView extends ItemView {
 		});
 	}
 
+	/** Build a visibly smaller off-screen clone for DataTransfer.setDragImage. */
+	private buildBookmarkDragGhost(
+		el: HTMLElement,
+		event: DragEvent,
+	): { element: HTMLElement; offsetX: number; offsetY: number } | null {
+		const doc = activeDocument;
+		if (!doc) return null;
+		const rect = el.getBoundingClientRect();
+		if (rect.width < 2 || rect.height < 2) return null;
+		const scale = BOOKMARK_DRAG_GHOST_SCALE;
+		const width = Math.max(1, Math.round(rect.width * scale));
+		const height = Math.max(1, Math.round(rect.height * scale));
+		const clone = el.cloneNode(true) as HTMLElement;
+		clone.removeClass("is-dragging");
+		clone.addClass("bookmarker-drag-ghost");
+		clone.removeAttribute("draggable");
+		clone.removeAttribute("id");
+		clone.querySelectorAll("img").forEach((img) => img.removeAttribute("loading"));
+		clone.setCssProps({
+			width: `${rect.width}px`,
+			height: `${rect.height}px`,
+			transform: `scale(${scale})`,
+		});
+		const wrapper = doc.createElement("div");
+		wrapper.className = "bookmarker-drag-ghost-wrapper";
+		wrapper.setCssProps({ width: `${width}px`, height: `${height}px` });
+		wrapper.appendChild(clone);
+		doc.body.appendChild(wrapper);
+		this.dragGhostEl = wrapper;
+		const rawX = (event.clientX - rect.left) * scale;
+		const rawY = (event.clientY - rect.top) * scale;
+		return {
+			element: wrapper,
+			offsetX: Math.max(0, Math.min(width - 1, Math.round(rawX))),
+			offsetY: Math.max(0, Math.min(height - 1, Math.round(rawY))),
+		};
+	}
+
 	/** Make a card/list/headline row draggable onto tree categories. */
 	private bindBookmarkDrag(el: HTMLElement, item: BookmarkItem): void {
 		el.setAttr("draggable", "true");
@@ -873,6 +959,7 @@ export class BookmarkView extends ItemView {
 			);
 			if (paths.length === 0) paths.push(item.file.path);
 			this.draggingBookmarkPaths = paths;
+			el.addClass("is-dragging");
 			const dt = event.dataTransfer;
 			if (dt) {
 				dt.effectAllowed = "move";
@@ -881,8 +968,9 @@ export class BookmarkView extends ItemView {
 					"text/plain",
 					paths.length > 1 ? `${paths.length} bookmarks` : item.title,
 				);
+				const ghost = this.buildBookmarkDragGhost(el, event);
+				if (ghost) dt.setDragImage(ghost.element, ghost.offsetX, ghost.offsetY);
 			}
-			el.addClass("is-dragging");
 			event.stopPropagation();
 		});
 		el.addEventListener("dragend", () => {
@@ -1341,9 +1429,9 @@ export class BookmarkView extends ItemView {
 		);
 		menu.addItem((item) =>
 			item
-				.setTitle(t("Create nested collection"))
+				.setTitle(t("New subcategory"))
 				.setIcon("folder-plus")
-				.onClick(() => this.createNestedCategory(node.path)),
+				.onClick(() => this.promptCreateCategory(node.path)),
 		);
 		if (siblingIndex > 0) {
 			menu.addItem((item) =>
@@ -1476,9 +1564,9 @@ export class BookmarkView extends ItemView {
 		this.renderTreeMain();
 	}
 
-	private createNestedCategory(parentPath: string): void {
+	private promptCreateCategory(parentPath: string): void {
 		new TextPromptModal(this.app, {
-			title: t("Create nested collection"),
+			title: parentPath ? t("New subcategory") : t("New category"),
 			placeholder: t("New category name…"),
 			onSubmit: (value) => void this.doCreateCategory(parentPath, value),
 		}).open();

@@ -257,6 +257,8 @@ const zh: Record<string, string> = {
 	"Opened {count} bookmarks (first 40 of {total}).":
 		"已打开 {count} 个书签（前 40 个，共 {total} 个）。",
 	"Create nested collection": "创建嵌套的集合",
+	"New category": "新建分类",
+	"New subcategory": "新建子分类",
 	"Move up": "上移",
 	"Move down": "下移",
 	"Move to…": "移动到…",
