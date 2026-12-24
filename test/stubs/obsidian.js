@@ -114,6 +114,41 @@ function setIcon() {}
 function stringifyYaml(value) {
 	return JSON.stringify(value);
 }
+function getFrontMatterInfo(content) {
+	const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(String(content));
+	if (!match) {
+		return { exists: false, frontmatter: "", from: 0, to: 0, contentStart: 0 };
+	}
+	return {
+		exists: true,
+		frontmatter: match[1],
+		from: 4,
+		to: 4 + match[1].length,
+		contentStart: match[0].length,
+	};
+}
+function parseYaml(text) {
+	// Test-only minimal parser: supports JSON frontmatter (stringifyYaml stub emits JSON)
+	// and simple "key: value" lines for fixtures.
+	try {
+		return JSON.parse(String(text));
+	} catch {
+		const out = {};
+		for (const line of String(text).split(/\r?\n/)) {
+			const m = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line.trim());
+			if (m) out[m[1]] = m[2];
+		}
+		return out;
+	}
+}
+const Platform = {
+	isDesktopApp: true,
+	isMobile: false,
+	isDesktop: true,
+	isMacOS: false,
+	isWin: true,
+	isLinux: false,
+};
 
 module.exports = {
 	normalizePath,
@@ -140,4 +175,7 @@ module.exports = {
 	__resetRequestUrlImpl,
 	setIcon,
 	stringifyYaml,
+	getFrontMatterInfo,
+	parseYaml,
+	Platform,
 };

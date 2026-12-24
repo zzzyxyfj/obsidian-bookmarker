@@ -2,6 +2,7 @@ import {
 	App,
 	ButtonComponent,
 	Notice,
+	Platform,
 	PluginSettingTab,
 	SecretComponent,
 	Setting,
@@ -15,7 +16,7 @@ import {
 	OPENAI_COMPATIBLE_PRESETS,
 	testClassifierConnection,
 } from "./classifier";
-import { readSecret } from "./secrets";
+import { readAgentToken, readSecret } from "./secrets";
 import { ModelSuggestModal } from "./model-suggest";
 import { testRaindropToken } from "./raindrop";
 import { hashPassword, SetPasswordModal } from "./password-modal";
@@ -82,6 +83,12 @@ export interface BookmarkerSettings {
 	 * the authoritative ownership record for cover-gc's cleanup — never a file the user
 	 * picked from elsewhere in the vault or placed manually, even if it lives in _assets/. */
 	downloadedAssets: string[];
+	/** Start the desktop-only localhost Agent API when Obsidian opens. */
+	agentApiEnabled: boolean;
+	/** Localhost port for the Agent API (1024-65535). */
+	agentApiPort: number;
+	/** Whether API captures may target loopback/private-network URLs (aligned with manual capture). */
+	agentApiAllowPrivateTargets: boolean;
 }
 
 export const DEFAULT_SETTINGS: BookmarkerSettings = {
@@ -120,6 +127,9 @@ export const DEFAULT_SETTINGS: BookmarkerSettings = {
 	bookmarkBarMaxFavorites: 12,
 	hiddenLockHash: null,
 	downloadedAssets: [],
+	agentApiEnabled: false,
+	agentApiPort: 27125,
+	agentApiAllowPrivateTargets: true,
 };
 
 export class BookmarkerSettingTab extends PluginSettingTab {
@@ -543,6 +553,279 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			}
 		};
 		renderLockSection();
+
+		this.renderAgentApiSection(containerEl);
+	}
+
+	/** Desktop-only localhost Agent API + MCP bridge installer. */
+	private renderAgentApiSection(containerEl: HTMLElement): void {
+		new Setting(containerEl).setName(t("Agent API")).setHeading();
+
+		if (!Platform.isDesktopApp) {
+			new Setting(containerEl)
+				.setName(t("Agent API is desktop-only"))
+				.setDesc(
+					t(
+						"The localhost Agent API and MCP bridge require Obsidian on desktop. Mobile stays fully supported for normal bookmarking.",
+					),
+				);
+			return;
+		}
+
+		const status = this.plugin.getAgentApiStatus();
+
+		new Setting(containerEl)
+			.setName(t("Enable local Agent API"))
+			.setDesc(
+				t(
+					"Listen on 127.0.0.1 only, protected by a bearer token in Obsidian's Keychain. Obsidian must stay open while an Agent uses it. Changes take effect immediately.",
+				),
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.agentApiEnabled).onChange(async (value) => {
+					this.plugin.settings.agentApiEnabled = value;
+					await this.plugin.saveSettings();
+					await this.plugin.syncAgentApi();
+					this.render();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName(t("Port"))
+			.setDesc(t("Localhost port (1024–65535). Default 27125."))
+			.addText((text) => {
+				text.setPlaceholder("27125").setValue(String(this.plugin.settings.agentApiPort));
+				text.inputEl.addEventListener("change", () => {
+					const parsed = Number(text.getValue().trim());
+					if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) {
+						new Notice(t("Port must be an integer between 1024 and 65535."));
+						this.render();
+						return;
+					}
+					if (parsed === this.plugin.settings.agentApiPort) return;
+					this.plugin.settings.agentApiPort = parsed;
+					void this.plugin.saveSettings().then(async () => {
+						await this.plugin.syncAgentApi();
+						this.render();
+					});
+				});
+			});
+
+		const statusText =
+			status.state === "running"
+				? t("Running at http://127.0.0.1:{port}", { port: status.port })
+				: status.state === "starting"
+					? t("Starting…")
+					: status.state === "error"
+						? t("Failed to start: {error}", { error: status.error ?? "unknown error" })
+						: t("Stopped");
+		new Setting(containerEl).setName(t("Status")).setDesc(statusText);
+
+		const tokenValue = readAgentToken(this.app);
+		new Setting(containerEl)
+			.setName(t("Agent token"))
+			.setDesc(
+				tokenValue
+					? t("Stored in Obsidian's Keychain, never in data.json. Rotating it immediately invalidates the old token.")
+					: t("Generated automatically and stored in Obsidian's Keychain when the API starts."),
+			)
+			.addButton((button) =>
+				button.setButtonText(t("Copy token")).onClick(async () => {
+					const token = readAgentToken(this.app);
+					if (!token) {
+						new Notice(t("Enable the Agent API first to generate a token."));
+						return;
+					}
+					await this.copyToClipboard(token, t("Token copied."));
+				}),
+			)
+			.addButton((button) => {
+				let confirming = false;
+				button.buttonEl.addClass("mod-warning");
+				button.setButtonText(t("Regenerate token")).onClick(async () => {
+					if (!confirming) {
+						confirming = true;
+						button.setButtonText(t("Click again to confirm rotation"));
+						new Notice(
+							t(
+								"Existing Agent configs stop working until you paste the new token and restart the MCP server. Click again to confirm.",
+							),
+						);
+						return;
+					}
+					confirming = false;
+					button.setButtonText(t("Regenerate token"));
+					const result = await this.plugin.rotateAgentApiToken();
+					if (!result.token) {
+						new Notice(
+							t("Bookmarker: could not regenerate the token — {reason}", {
+								reason: result.error ?? "Keychain unavailable",
+							}),
+						);
+						return;
+					}
+					new Notice(t("Bookmarker: token regenerated. Update your Agent config and restart the MCP server."));
+					this.render();
+				});
+			});
+
+		new Setting(containerEl)
+			.setName(t("Allow private-network targets"))
+			.setDesc(
+				t(
+					"When on, API captures may fetch localhost/intranet URLs like manual capture. When off, target URLs must pass the public-host check (literal hosts only; DNS rebinding is not resolved).",
+				),
+			)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.agentApiAllowPrivateTargets !== false)
+					.onChange(async (value) => {
+						this.plugin.settings.agentApiAllowPrivateTargets = value;
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		const bridgeSetting = new Setting(containerEl)
+			.setName(t("MCP bridge script"))
+			.setDesc(t("Checking installed bridge version…"));
+		const bridgeDesc = bridgeSetting.descEl;
+		const refreshBridgeDesc = async (): Promise<void> => {
+			const state = await this.plugin.getAgentBridgeState();
+			if (!state.available) {
+				bridgeDesc.setText(
+					t(
+						"This build does not embed the bridge script. Use the bookmarker-agent-<version>.mjs release asset and point your MCP config at it.",
+					),
+				);
+				return;
+			}
+			if (!state.installed) {
+				bridgeDesc.setText(
+					t("Not installed. Click 'Install bridge script' to write {path}.", {
+						path: state.relativePath,
+					}),
+				);
+			} else if (state.installedVersion !== state.embeddedVersion) {
+				bridgeDesc.setText(
+					t("Installed {installed}, bundled {bundled} — click 'Update bridge script', then restart the MCP server.", {
+						installed: state.installedVersion ?? "unknown",
+						bundled: state.embeddedVersion,
+					}),
+				);
+			} else {
+				bridgeDesc.setText(
+					t("Installed {version} at {path}. Restart the MCP server after updating it.", {
+						version: state.installedVersion ?? state.embeddedVersion,
+						path: state.relativePath,
+					}),
+				);
+			}
+		};
+		bridgeSetting.addButton((button) =>
+			button.setButtonText(t("Install / update bridge script")).onClick(async () => {
+				button.setDisabled(true);
+				const result = await this.plugin.installAgentBridge();
+				button.setDisabled(false);
+				if (!result.ok) {
+					new Notice(t("Bookmarker: bridge install failed — {reason}", { reason: result.error ?? "unknown" }));
+					return;
+				}
+				new Notice(t("Bookmarker: bridge script installed. Restart your MCP server to load it."));
+				await refreshBridgeDesc();
+			}),
+		);
+		void refreshBridgeDesc();
+
+		const configSetting = new Setting(containerEl)
+			.setName(t("Agent configs"))
+			.setDesc(
+				t(
+					"Copy a ready-to-paste MCP config. The token has full bookmark read/write/delete access on this machine — never commit it to a repository.",
+				),
+			);
+		configSetting.addButton((button) =>
+			button.setButtonText(t("Copy OpenCode config")).onClick(async () => {
+				const cfg = await this.buildAgentConfig("opencode");
+				if (cfg) await this.copyToClipboard(cfg, t("OpenCode MCP config copied."));
+			}),
+		);
+		configSetting.addButton((button) =>
+			button.setButtonText(t("Copy Claude Code config")).onClick(async () => {
+				const cfg = await this.buildAgentConfig("claude");
+				if (cfg) await this.copyToClipboard(cfg, t("Claude Code MCP config copied."));
+			}),
+		);
+		configSetting.addButton((button) =>
+			button.setButtonText(t("Copy generic MCP JSON")).onClick(async () => {
+				const cfg = await this.buildAgentConfig("generic");
+				if (cfg) await this.copyToClipboard(cfg, t("MCP JSON copied."));
+			}),
+		);
+	}
+
+	private async copyToClipboard(text: string, successMessage: string): Promise<void> {
+		try {
+			await navigator.clipboard.writeText(text);
+			new Notice(successMessage);
+		} catch {
+			new Notice(t("Could not copy to clipboard."));
+		}
+	}
+
+	private absoluteBridgePath(relativePath: string): string {
+		const adapter = this.app.vault.adapter as unknown as { getBasePath?: () => string };
+		const base = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
+		if (!base) return `<vault>/${relativePath}`;
+		const sep = base.includes("\\") ? "\\" : "/";
+		return `${base.replace(/[\\/]+$/, "")}${sep}${relativePath.replace(/\//g, sep)}`;
+	}
+
+	private async buildAgentConfig(kind: "opencode" | "claude" | "generic"): Promise<string | null> {
+		const token = readAgentToken(this.app);
+		if (!token) {
+			new Notice(t("Enable the Agent API first to generate a token."));
+			return null;
+		}
+		const port = this.plugin.settings.agentApiPort;
+		const state = await this.plugin.getAgentBridgeState();
+		const scriptPath = this.absoluteBridgePath(state.relativePath);
+		const url = `http://127.0.0.1:${port}`;
+		if (!state.available) {
+			new Notice(t("This build does not embed the bridge script; download bookmarker-agent-<version>.mjs from the release and edit the path in the config."));
+		} else if (!state.installed) {
+			new Notice(t("Bridge script is not installed yet; use 'Install bridge script' before starting your Agent."));
+		}
+		if (kind === "claude") {
+			return JSON.stringify(
+				{
+					mcpServers: {
+						bookmarker: {
+							command: "node",
+							args: [scriptPath],
+							env: { BOOKMARKER_API_URL: url, BOOKMARKER_API_TOKEN: token },
+						},
+					},
+				},
+				null,
+				2,
+			);
+		}
+		const server = {
+			type: "local",
+			command: ["node", scriptPath],
+			environment: { BOOKMARKER_API_URL: url, BOOKMARKER_API_TOKEN: token },
+		};
+		if (kind === "opencode") {
+			return JSON.stringify(
+				{
+					$schema: "https://opencode.ai/config.json",
+					mcp: { servers: { bookmarker: server } },
+				},
+				null,
+				2,
+			);
+		}
+		return JSON.stringify({ mcpServers: { bookmarker: server } }, null, 2);
 	}
 
 	/** Claude (Anthropic Messages API, official or an Anthropic-compatible endpoint). */

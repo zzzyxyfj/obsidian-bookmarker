@@ -2,6 +2,7 @@ import obsidianmd from "eslint-plugin-obsidianmd";
 import tsParser from "@typescript-eslint/parser";
 
 export default [
+	{ ignores: ["src/generated/**"] },
 	...obsidianmd.configs.recommended,
 	{
 		files: ["src/**/*.ts"],

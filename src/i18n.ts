@@ -490,6 +490,76 @@ const zh: Record<string, string> = {
 	"page fetch failed (HTTP {status})": "页面抓取失败（HTTP {status}）",
 	"a file already exists where a folder is expected: {path}":
 		"需要文件夹的位置已存在同名文件：{path}",
+
+	// --- Agent API (settings / main / service) ------------------------------
+	"Agent API": "Agent 接口",
+	"Agent API is desktop-only": "Agent 接口仅限桌面端",
+	"The localhost Agent API and MCP bridge require Obsidian on desktop. Mobile stays fully supported for normal bookmarking.":
+		"本机 Agent 接口与 MCP 桥接需要桌面版 Obsidian；移动端仍可正常收藏书签。",
+	"Enable local Agent API": "启用本机 Agent 接口",
+	"Listen on 127.0.0.1 only, protected by a bearer token in Obsidian's Keychain. Obsidian must stay open while an Agent uses it. Changes take effect immediately.":
+		"仅监听 127.0.0.1，使用保存在 Obsidian 密钥库中的 Bearer Token 保护。Agent 使用期间 Obsidian 需保持运行；修改立即生效。",
+	"Port": "端口",
+	"Localhost port (1024–65535). Default 27125.": "本机端口（1024–65535），默认 27125。",
+	"Port must be an integer between 1024 and 65535.": "端口必须是 1024 到 65535 之间的整数。",
+	"Running at http://127.0.0.1:{port}": "运行中：http://127.0.0.1:{port}",
+	"Starting…": "正在启动…",
+	"Failed to start: {error}": "启动失败：{error}",
+	"Stopped": "已停止",
+	"Status": "状态",
+	"Agent token": "Agent Token",
+	"Stored in Obsidian's Keychain, never in data.json. Rotating it immediately invalidates the old token.":
+		"保存在 Obsidian 密钥库中，不会写入 data.json。重新生成后旧 Token 立即失效。",
+	"Generated automatically and stored in Obsidian's Keychain when the API starts.":
+		"首次启动接口时会自动生成并保存到 Obsidian 密钥库。",
+	"Copy token": "复制 Token",
+	"Enable the Agent API first to generate a token.": "请先启用 Agent 接口以生成 Token。",
+	"Token copied.": "Token 已复制。",
+	"Regenerate token": "重新生成 Token",
+	"Regenerate the Agent token? Existing Agent configs stop working until you paste the new token and restart the MCP server.":
+		"重新生成 Agent Token？在粘贴新 Token 并重启 MCP server 之前，现有 Agent 配置将无法连接。",
+	"Bookmarker: could not regenerate the token — {reason}": "Bookmarker：无法重新生成 Token — {reason}",
+	"Bookmarker: token regenerated. Update your Agent config and restart the MCP server.":
+		"Bookmarker：Token 已重新生成，请更新 Agent 配置并重启 MCP server。",
+	"Allow private-network targets": "允许采集内网/本机地址",
+	"When on, API captures may fetch localhost/intranet URLs like manual capture. When off, target URLs must pass the public-host check (literal hosts only; DNS rebinding is not resolved).":
+		"开启时 API 采集可像手动收藏一样抓取 localhost/内网 URL；关闭时目标 URL 必须通过公网主机检查（仅检查字面主机，不解析 DNS，不能防 DNS rebinding）。",
+	"MCP bridge script": "MCP 桥接脚本",
+	"Checking installed bridge version…": "正在检查已安装的桥接脚本版本…",
+	"This build does not embed the bridge script. Use the bookmarker-agent-<version>.mjs release asset and point your MCP config at it.":
+		"此构建未内嵌桥接脚本，请使用 Release 中的 bookmarker-agent-<version>.mjs 并在 MCP 配置里指向它。",
+	"Not installed. Click 'Install bridge script' to write {path}.":
+		"尚未安装。点击“安装/更新桥接脚本”写入 {path}。",
+	"Installed {installed}, bundled {bundled} — click 'Update bridge script', then restart the MCP server.":
+		"已安装 {installed}，内置版本 {bundled} — 请点击“安装/更新桥接脚本”，然后重启 MCP server。",
+	"Installed {version} at {path}. Restart the MCP server after updating it.":
+		"已安装 {version}，位置：{path}。更新脚本后请重启 MCP server。",
+	"Install / update bridge script": "安装/更新桥接脚本",
+	"Bookmarker: bridge install failed — {reason}": "Bookmarker：桥接脚本安装失败 — {reason}",
+	"Bookmarker: bridge script installed. Restart your MCP server to load it.":
+		"Bookmarker：桥接脚本已安装，请重启 MCP server 使其生效。",
+	"Agent configs": "Agent 配置",
+	"Copy a ready-to-paste MCP config. The token has full bookmark read/write/delete access on this machine — never commit it to a repository.":
+		"复制可直接粘贴的 MCP 配置。Token 拥有本机书签读写删权限，切勿提交到版本库。",
+	"Copy OpenCode config": "复制 OpenCode 配置",
+	"OpenCode MCP config copied.": "OpenCode MCP 配置已复制。",
+	"Copy Claude Code config": "复制 Claude Code 配置",
+	"Claude Code MCP config copied.": "Claude Code MCP 配置已复制。",
+	"Copy generic MCP JSON": "复制通用 MCP JSON",
+	"MCP JSON copied.": "MCP JSON 已复制。",
+	"Could not copy to clipboard.": "无法复制到剪贴板。",
+	"This build does not embed the bridge script; download bookmarker-agent-<version>.mjs from the release and edit the path in the config.":
+		"此构建未内嵌桥接脚本，请从 Release 下载 bookmarker-agent-<version>.mjs 并修改配置中的路径。",
+	"Bridge script is not installed yet; use 'Install bridge script' before starting your Agent.":
+		"桥接脚本尚未安装，请先点击“安装/更新桥接脚本”再启动 Agent。",
+	"Bookmarker: Agent API cannot start — {reason}": "Bookmarker：Agent 接口无法启动 — {reason}",
+	"Bookmarker: Agent API failed to start — {message}": "Bookmarker：Agent 接口启动失败 — {message}",
+	"This build does not embed the bridge script yet.": "此构建尚未内嵌桥接脚本。",
+	"Bookmarker: Agent task started ({count} URLs)…": "Bookmarker：Agent 任务开始（{count} 个 URL）…",
+	"Bookmarker: Agent task finished ({status}).": "Bookmarker：Agent 任务结束（{status}）。",
+	"Click again to confirm rotation": "再次点击确认重新生成",
+	"Existing Agent configs stop working until you paste the new token and restart the MCP server. Click again to confirm.":
+		"在粘贴新 Token 并重启 MCP server 之前，现有 Agent 配置会失效。再次点击以确认。",
 };
 
 let currentLanguage: Language = "en";

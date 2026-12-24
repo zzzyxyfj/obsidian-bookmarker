@@ -21,6 +21,11 @@ data.json
 # Claude Code session/tooling files
 .claude/
 
+# Generated MCP bridge bundle + embedded source
+agent/dist/
+agent/test-dist/
+src/generated/
+
 # Concept-to-code planning artifacts (local orchestration state)
 SPEC.md
 PROJECT.md

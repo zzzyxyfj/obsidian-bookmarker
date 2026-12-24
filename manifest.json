@@ -1,7 +1,7 @@
 {
 	"id": "bookmarker",
 	"name": "Bookmarker",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"minAppVersion": "1.11.4",
 	"description": "Capture web URLs as Markdown bookmarks in your vault, with og:image preview, AI-proposed tags, and AI-proposed destination subfolder.",
 	"author": "Stefano Ferri",

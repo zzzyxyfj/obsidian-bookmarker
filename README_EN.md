@@ -23,6 +23,8 @@ Everything from upstream is preserved; this fork adds:
 - **Connection test**: a **Test** button sends a minimal request to verify the base URL, API key, and model, and reports the provider's error message on failure.
 - **Graceful fallback**: if an AI classification call fails, the plugin falls back to the offline heuristic with a notice instead of interrupting capture.
 
+- **Local Agent API & MCP**: opt-in localhost HTTP API (loopback only, Keychain-backed token) plus an embedded one-click-installed stdio MCP bridge for OpenCode, Claude Code and other local Agents — batch capture up to 2000 URLs per job with progress, cancellation and reconnect support. See "Local Agent API & MCP" below.
+
 For the original plugin, please see [istefox/obsidian-bookmarker](https://github.com/istefox/obsidian-bookmarker) (also available in the Obsidian community plugin store).
 
 **Acknowledgements**: thanks again to the upstream author and contributors. Secure storage uses Obsidian's official `SecretStorage` / `SecretComponent` API; the OpenCode and Command Code endpoints and session headers follow their official documentation and the open-source projects [patlux/pi-commandcode-provider](https://github.com/patlux/pi-commandcode-provider) and [thaolaptrinh/commandcode-api-proxy](https://github.com/thaolaptrinh/commandcode-api-proxy).
@@ -188,6 +190,69 @@ Four commands tidy a collection that has grown messy. Each one scans, shows a re
 
 The two AI commands work on the cards you tick on the board (each card has a selection checkbox, with Select all / Select none in the toolbar). With nothing selected they fall back to the cards currently visible under your filters. A batch cap keeps a single run bounded; re-run to continue.
 
+## Local Agent API & MCP
+
+For the workflow "Obsidian is open; let a local Agent (OpenCode, Claude Code, etc.) batch-capture URLs, organize bookmarks, or do other Bookmarker work".
+
+### What it is
+
+- **Localhost HTTP API inside the plugin**: desktop-only, off by default. Enable it under **Settings → Bookmarker → Agent API**. It listens on `127.0.0.1:<port>` (default `27125`) only, requires a random Bearer token stored in Obsidian's Keychain (never in `data.json`), validates Host/Origin, and returns no CORS headers. Mobile never loads it.
+- **`agent/` bridge**: a stdio MCP server built on the official MCP SDK (14 tools) plus a CLI. The minified bridge is embedded into `main.js` at build time; click **Install / update bridge script** in settings to write it into the plugin folder — no repo clone or local build needed. Releases also attach a standalone `bookmarker-agent-<version>.mjs`.
+- Model API keys stay in Obsidian's Keychain; the Agent never sees them. Classification still runs inside the plugin with your configured provider.
+
+### Quick start
+
+1. Enable **Enable local Agent API** under **Settings → Bookmarker → Agent API** (requires desktop Obsidian 1.11.4+ with a working Keychain; if the Keychain is unavailable the API refuses to start rather than falling back to plaintext).
+2. Click **Install / update bridge script**. The machine running the MCP client needs **Node.js 20+**.
+3. Click **Copy OpenCode config** or **Copy Claude Code config** and paste it into your client (port, absolute script path and token are filled in). OpenCode uses `mcp.servers` (V2 config); Claude Code uses `mcpServers` / `.mcp.json`.
+4. Restart the MCP server / Agent session. After rotating the token or updating the bridge script, update the config if needed and restart the MCP server again.
+
+### The 14 MCP tools
+
+- `status` — plugin version, root folder, bookmark count, provider/model, active job, capability flags (never keys or base URLs).
+- `get_taxonomy` — existing category folders with counts and bookmark tags with counts.
+- `list_bookmarks` — filter/paginate summaries by folder, tags (`any`/`all`), domain, type, favorite, broken, hidden (`includeHidden`), full-text query, sort/order. Backed by Obsidian's metadata cache and may lag a few seconds behind disk.
+- `get_bookmarks` — read 1–100 notes directly from disk (full frontmatter + body; body defaults to 4000 chars, configurable up to 20000).
+- `preview_capture` — preview one URL (fetch, AI/heuristic classification, cover candidates, duplicate check) without writing.
+- `capture_bookmark` — save one URL as an interactive single-item job (runs between batch items). Waits up to 25 s by default; otherwise returns a `jobId` to continue with `get_job`.
+- `capture_bookmarks` — batch capture or preview **up to 2000 URLs per job** (also capped around 1.8 MiB of input), processed in a background FIFO queue. `items` can be URL strings or `{url, overrides}`; top-level `overrides` are defaults. `mode: "preview"` writes nothing; `onDuplicate: "allow"` only allows normalized duplicates — exact duplicates are always skipped. Each item takes at most one page fetch and one model call. The call waits up to 25 s, then returns progress or final results.
+- `get_job` — inspect a job with progress and filtered, paginated items (`all`, `problems`, `pending`, `saved`, `previewed`, `duplicates`, `failed`, `cancelled`); `waitMs` long-polls in 5 s slices.
+- `list_jobs` — recent job summaries (recover a job after a bridge restart).
+- `cancel_job` — cancel a queued job immediately; a running item stops at the next safe point.
+- `update_bookmarks` — patch 1–200 notes (title, description, tags/addTags/removeTags, folder, type, favorite, hidden, broken, name). **Dry-run by default**; pass `apply: true` to write. Only frontmatter changes (body/embeds/custom fields preserved). Pass `expectedModified` from the preview to reject overwriting manual edits.
+- `rename_tag` / `delete_tag` — rename (case-insensitive, merges) or remove a tag everywhere; **dry-run by default**.
+- `delete_bookmarks` — move 1–200 notes to Obsidian's trash and remove orphaned plugin-downloaded covers; **dry-run by default**.
+
+**Reliability details**
+
+- Per-item preparation budgets: fetch ≤20 s, classifier ≤60 s, screenshot ≤15 s, total preparation ≤120 s; a timeout marks that item `failed (timeout)` and the job continues.
+- A service-level in-memory duplicate index is built by reading files directly (not from the lagging metadata cache), updated on every write, and rebuilt after external file changes. In-batch duplicates are decided sequentially: a later identical URL is only marked duplicate if the earlier one actually saved; if the earlier one failed, the later one still runs.
+- Jobs live in plugin memory: **Agent disconnects, client timeouts and bridge restarts do not stop a running job** — reconnect with `list_jobs` / `get_job`. Restarting Obsidian or reloading the plugin clears job records, but saved notes remain and already-saved URLs are skipped when you resubmit.
+- Result compaction: when a job is terminal and has ≤25 items, `capture_bookmarks` returns all items; larger jobs return a summary plus problem items, and `get_job` pages through the rest. Inputs over 2000 items / ~1.8 MiB are rejected by the MCP tool with a clear error; the CLI splits them automatically.
+- Default waits are 25 s to stay under common 30–60 s MCP tool timeouts. If your client times out sooner, use `waitMs: 0` + `get_job` or raise the client's tool timeout.
+- Safety: all mutating tools except capture default to dry-run; deletion uses `app.fileManager.trashFile` and follows Obsidian's "Deleted files" setting (system trash / vault `.trash` / permanent). Private/loopback target URLs are allowed by default like manual capture and can be disabled in settings (the check is literal-host only and does not resolve DNS). Multi-item jobs show a start/finish Notice; `apply: true` and job events write one console audit line with counts only (no tokens, URLs or payloads).
+
+### CLI
+
+The CLI (`agent/dist/cli.mjs` or the standalone release asset) shares the MCP client and reads `BOOKMARKER_API_URL` (default `http://127.0.0.1:27125`) and `BOOKMARKER_API_TOKEN` from the environment (never from a flag):
+
+```bash
+node agent/dist/cli.mjs status
+node agent/dist/cli.mjs preview https://example.com/a
+node agent/dist/cli.mjs capture https://example.com/a https://example.com/b --folder Tech --tag ai
+node agent/dist/cli.mjs capture --file urls.txt --wait-ms 25000
+node agent/dist/cli.mjs update plan.json --apply
+node agent/dist/cli.mjs job <jobId> --wait-ms 25000
+```
+
+`capture --file` reads one URL per line (ignoring blank lines and `#` comments) and automatically splits >2000 items or >~1.8 MiB into sequential jobs. `--preview`, `--no-wait` (= `waitMs: 0`) are supported. Exit codes: 0 success/preview; 1 failures or cancelled job; 2 usage/config error; 3 connection/auth/protocol error.
+
+### Security notes
+
+- The API is off by default and binds loopback only. Its token lives in Obsidian's Keychain (`bookmarker-agent-api-token`); `data.json` only stores non-secret settings (enabled, port, allowPrivateTargets).
+- An Agent holding the token can read, create, edit and delete bookmarks. The token is written into your MCP config/env — **do not commit that config**. If it leaks, click **Regenerate token** in settings (old token stops working immediately), update the config and restart the MCP server.
+- The Hidden-cards password is only a UI soft lock; an Agent with the API token can see hidden bookmarks. Only connect Agents you trust with this vault.
+
 ## Settings
 
 The settings tab covers the interface language (English / 简体中文); the AI provider (Claude / OpenAI-compatible / heuristic, base URL, API key from Obsidian's Keychain, model picker, connection test, provider quick-fill presets); the vault layout (root folder, review before saving); the bookmark bar (show it, how many starred bookmarks it holds); preview behavior (image proxy, screenshot fallback); the free service layers (favicon, Wayback); classification behavior (allow new tags, allow new folders, duplicate and same-domain warnings, max tags, excerpt length); the Organize commands (batch cap, broken-link folder, default broken-link remediation); a Raindrop API token for the Raindrop import; and a password for the board's Hidden-cards lock. The AI provider and the Raindrop token each have a Test button to check they work.
@@ -201,22 +266,25 @@ Card size, sort order, title source, and per-category color/icon styling live on
 - The AI classifier sends the page title, description, and a text excerpt to the configured provider (Anthropic by default, or the OpenAI-compatible / Anthropic-compatible endpoint you set). Use the heuristic mode to keep everything offline.
 - The image proxy (wsrv.nl) and the screenshot fallback (Microlink) see the image and page URLs you save. Both are optional and can be turned off in settings.
 - The Hidden-cards password is a soft lock stored as a hash, meant to keep bookmarks out of casual view on the board. It is not encryption: hidden notes remain readable as plain Markdown files on disk.
+- The Agent API is off by default; when enabled it binds `127.0.0.1` only and its token lives in Obsidian's Keychain (not `data.json`), but it is written into your MCP config/env. An Agent holding that token can read, create, edit and delete bookmarks; never commit the MCP config, and regenerate the token in settings if it leaks.
 
 ## How it is built
 
-The capture pipeline is: validate the URL, fetch the HTML with Obsidian's `requestUrl`, extract metadata with `DOMParser`, resolve a preview image, classify, optionally review, then write the note into the chosen subfolder. All network and file access goes through the Obsidian API so the plugin stays mobile-safe, with no Node-only modules. The classifier is a swappable interface with Claude (Anthropic Messages API), OpenAI-compatible, and heuristic implementations. ADR-001 in `docs/architecture/` records the one-click capture design.
+The capture pipeline is: validate the URL, fetch the HTML with Obsidian's `requestUrl`, extract metadata with `DOMParser`, resolve a preview image, classify, optionally review, then write the note into the chosen subfolder. All network and file access goes through the Obsidian API so the plugin stays mobile-safe, with no Node-only modules. The classifier is a swappable interface with Claude (Anthropic Messages API), OpenAI-compatible, and heuristic implementations. ADR-001 in `docs/architecture/` records the one-click capture design. UI capture and the local Agent API share `src/capture-core.ts`; the Agent API lives in `src/api/` (desktop-only lazily-loaded `http` server), and the stdio MCP bridge/CLI lives in `agent/` (see ADR-006).
 
 ## Development
 
 ```bash
-npm install
-npm run dev     # esbuild watch
-npm run build   # type-check + production bundle
+npm ci
+npm ci --prefix agent   # MCP bridge deps (Node 20+)
+npm run dev             # esbuild watch (run scripts/embed-bridge.mjs after agent changes)
+npm run build           # builds agent → embeds bridge → type-check → production bundle
+npm run test:agent      # MCP bridge tests (builds dist/mcp.mjs + runs node:test)
 ```
 
 Type-check on its own: `npx tsc -noEmit -skipLibCheck`.
 
-Unit tests live in `test/` (i18n coverage, classifier request/parsing tests, and Keychain migration tests). On Windows the `npm test` script uses POSIX-style environment variable syntax, so run it from Git Bash.
+Unit tests live in `test/` (i18n coverage, classifier request/parsing, Keychain migration, Agent API validation/jobs/handler/duplicate index/real HTTP server) and `agent/test/` (submit splitting, client errors, MCP stdio smoke). On Windows the root `npm test` script uses POSIX-style environment variable syntax, so run it from Git Bash or compile with `npx tsc -p tsconfig.test.json` and run `node --test` with `NODE_PATH=test/stubs`.
 
 ## License
 

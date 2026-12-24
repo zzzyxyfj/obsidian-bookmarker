@@ -22,6 +22,7 @@
 - **选择模型**：在设置中点击「选择模型…」，会自动从服务商获取可用模型列表（OpenAI 兼容 `/models`、Anthropic `/v1/models`），并通过模糊搜索弹窗选择；也可以直接手动输入模型 ID。
 - **测试连接**：设置中提供「测试」按钮，向当前服务商发送一次最小请求，验证 Base URL、API 密钥和模型是否可用，并显示具体的成功或失败原因（含服务商返回的错误信息）。
 - **模型调用兜底**：AI 分类调用失败时会自动回退到离线启发式模式并给出提示，不影响书签保存流程。
+- **本机 Agent 接口与 MCP**：可在设置中开启仅监听 `127.0.0.1`、用 Keychain Token 保护的本机接口，并通过内嵌的一键安装 MCP 桥接脚本让 OpenCode、Claude Code 等本机 Agent 直接采集/整理/删除书签（批量任务最多 2000 条 URL、可查进度、可取消、断线可续查）。详见下文「Agent 接口与 MCP」。
 
 除以上新增功能外，其余功能与文档均来自上游项目。如果你只需要原版插件，请前往 [istefox/obsidian-bookmarker](https://github.com/istefox/obsidian-bookmarker)（原版已在 Obsidian 社区插件市场上架）。
 
@@ -187,6 +188,114 @@ image: "[[_bookmarks/_assets/The article title.png]]"
 
 两个 AI 命令作用于你在面板上勾选的卡片（每张卡片都有选择复选框，工具栏提供「全选 / 取消全选」）。没有选中任何卡片时，它们会作用于当前筛选条件下可见的卡片。批量上限用于限制单次运行规模；再次运行可继续处理。
 
+## Agent 接口与 MCP（本机）
+
+适合“我开着 Obsidian，让本机上的 Agent（OpenCode、Claude Code 等）帮我批量收 URL、整理书签或做其他操作”。
+
+### 它是什么
+
+- **插件内本机 HTTP 接口**：只在桌面端、且你在 **设置 → Bookmarker → Agent 接口** 手动开启后运行；只监听 `127.0.0.1:<端口>`（默认 `27125`），所有请求要求 Bearer Token（随机生成，保存在 Obsidian 密钥库，不写入 `data.json`），并校验 Host/Origin，不返回 CORS 头。移动端不会加载它。
+- **`agent/` 桥接包**：基于官方 MCP SDK 的 stdio MCP Server（14 个工具），同时提供命令行 CLI。构建插件时会把压缩后的桥接脚本内嵌进 `main.js`；设置页点 **“安装/更新桥接脚本”** 即可写入当前插件目录，无需克隆仓库或构建。GitHub Release 也附独立的 `bookmarker-agent-<版本>.mjs` 备用。
+- 模型 API Key 仍留在 Obsidian 密钥库中，Agent 拿不到；分类推理仍在插件内按当前“模型提供商”设置执行。
+
+### 快速接入
+
+1. 在 **设置 → Bookmarker → Agent 接口** 打开 **启用本机 Agent 接口**（需要 Obsidian 1.11.4+ 且桌面端密钥库可用；不可用时接口拒绝启用，不会明文降级）。
+2. 点击 **安装/更新桥接脚本**，状态会显示已安装版本。首次连接前需要本机有 **Node.js 20 或更新版本**。
+3. 点 **复制 OpenCode 配置** 或 **复制 Claude Code 配置**，把内容粘贴到对应配置文件；配置里已包含端口、桥接脚本绝对路径和 Token。
+   - OpenCode 示例（`opencode.json`，写入 `mcp.servers`）：
+     ```jsonc
+     {
+       "$schema": "https://opencode.ai/config.json",
+       "mcp": {
+         "servers": {
+           "bookmarker": {
+             "type": "local",
+             "command": ["node", "D:\\vault\\.obsidian\\plugins\\bookmarker\\agent\\mcp.mjs"],
+             "environment": {
+               "BOOKMARKER_API_URL": "http://127.0.0.1:27125",
+               "BOOKMARKER_API_TOKEN": "<从设置页复制的 token>"
+             }
+           }
+         }
+       }
+     }
+     ```
+   - Claude Code 示例（`.mcp.json` 或 `claude mcp add`）：
+     ```json
+     {
+       "mcpServers": {
+         "bookmarker": {
+           "command": "node",
+           "args": ["D:\\vault\\.obsidian\\plugins\\bookmarker\\agent\\mcp.mjs"],
+           "env": {
+             "BOOKMARKER_API_URL": "http://127.0.0.1:27125",
+             "BOOKMARKER_API_TOKEN": "<从设置页复制的 token>"
+           }
+         }
+       }
+     }
+     ```
+4. 重启对应的 MCP server / Agent 会话。安装或更新桥接脚本、重新生成 Token 之后都需要重启 MCP server（Token 轮换后还要更新配置）。
+
+### 14 个 MCP 工具
+
+| 工具 | 作用 |
+|---|---|
+| `status` | 插件版本、根目录、书签数、模型提供商/模型、当前任务、能力开关（不含任何密钥） |
+| `get_taxonomy` | 现有分类文件夹及书签数、书签标签及使用次数 |
+| `list_bookmarks` | 按分类、标签、域名、类型、收藏、隐藏、失效、关键字、排序筛选分页（基于 Obsidian 元数据缓存，刚写盘的笔记可能滞后几秒） |
+| `get_bookmarks` | 批量直读 1–100 篇书签的完整 frontmatter 和正文（正文默认最多 4000 字符，可调至 20000） |
+| `preview_capture` | 单个 URL 采集预演：抓取页面、AI 分类、封面候选、查重，不写文件 |
+| `capture_bookmark` | 保存单个 URL；交互式单条任务，会在批量任务的条目之间优先执行；默认最多等 25 秒，没完成返回 `jobId` |
+| `capture_bookmarks` | 批量采集或预演：**一次最多 2000 条 URL**（也受约 1.8 MiB 上限约束），后台队列表格处理，默认等 25 秒，返回 `jobId`/进度或最终结果 |
+| `get_job` | 查任务进度/筛选分页结果（`all/problems/pending/saved/previewed/duplicates/failed/cancelled`），支持 `waitMs` 长轮询 |
+| `list_jobs` | 最近任务列表，断线/重启桥接器后找回任务 |
+| `cancel_job` | 取消任务（排队中立即取消；运行中在当前条目的安全点停止） |
+| `update_bookmarks` | 批量修改 1–200 篇书签的标题、描述、标签、文件夹、收藏、隐藏、失效、类型、文件名；**默认 dry-run**，`apply: true` 才写入 |
+| `rename_tag` / `delete_tag` | 全局重命名或移除标签；**默认 dry-run** |
+| `delete_bookmarks` | 批量把笔记移入回收站并清理插件下载的孤立封面；**默认 dry-run** |
+
+**批量采集要点**
+
+- `capture_bookmarks` 的 `items` 可直接传 URL 字符串数组，也可传 `{ url, overrides }`；顶层 `overrides`（`title/name/description/tags/folder/type/favorite`）作为默认值，条目级覆盖任务级。`mode: "preview"` 只预演不写盘；`onDuplicate: "allow"` 只放行归一化重复，完全相同的 URL 永远跳过。
+- 计算密集型/网络步骤（抓取 ≤20s、模型分类 ≤60s、截图 ≤15s、准备阶段合计 ≤120s）有预算；超时记该条 `timeout` 失败并继续。每个 URL 最多一次页面抓取和一次模型调用，会产生相应模型费用。
+- 任务逐条执行并受**查重索引**保护：批内重复、跨请求重复、刚写盘尚未进 Obsidian 缓存的笔记、手动新建/删除的书签都不会漏检或误杀。批内相同 URL 按处理顺序判断：前一条成功保存后一条才记为 `duplicate`，前一条失败后一条仍会正常处理。
+- **Agent 断线、关闭会话或桥接器重启不影响任务继续执行**（任务保存在插件内存中）；重新连接后用 `list_jobs` / `get_job` 接上。Obsidian 退出或插件重载会清空任务记录，但已保存的笔记不受影响，重新提交时重复的 URL 会被跳过。
+- 结果裁剪：任务结束且 ≤25 条时 `capture_bookmarks` 返回全部条目；更大的任务只返回汇总和问题条目，完整列表用 `get_job` 分页取。输入超过 2000 条或约 1.8 MiB 时 MCP 工具会报错让你拆成多次调用；CLI 会自动拆分。
+- 默认等待 25 秒是为了适配常见 MCP 客户端 30–60 秒的工具调用超时；如果你的客户端超时更短，可传 `waitMs: 0` 然后用 `get_job` 轮询，或按客户端文档调大工具超时。
+
+**整理安全规则**
+
+- `update_bookmarks`、`rename_tag`、`delete_tag`、`delete_bookmarks` 默认只预览不落盘；`apply: true` 才会写入。更新只改 frontmatter，不改正文和自定义字段；`folder`/`name` 会移动/重命名笔记并自动处理重名。
+- 带 `expectedModified`（预览返回的 `modified`）应用时，若文件之后被修改则报 `conflict`，避免覆盖人工编辑。
+- 删除走 `app.fileManager.trashFile`，遵循 Obsidian 的“删除文件”设置（系统回收站 / 仓库 `.trash` / 永久删除）；只清理插件自己下载且没有其他笔记引用的封面。若希望可恢复，请把 Obsidian 设置为使用回收站。
+- `allowPrivateTargets` 默认开启，允许 Agent 采集 localhost/内网 URL（和手动收藏一致；被 prompt injection 诱导的 Agent 可能借此探测内网，可在设置中关闭）。关闭后只做字面主机检查，不解析 DNS，不能防 DNS rebinding。
+- 审计：多条目任务首尾各弹一条任务级提示；每次 `apply: true` 与任务首尾在开发者控制台留一行统计（不含 Token、URL 列表或请求体）。
+
+### CLI
+
+`agent/dist/cli.mjs`（或 Release 附带的独立脚本）与 MCP 共用同一套客户端；需要设置环境变量：
+
+```bash
+export BOOKMARKER_API_URL=http://127.0.0.1:27125
+export BOOKMARKER_API_TOKEN=<token>
+node agent/dist/cli.mjs status
+node agent/dist/cli.mjs preview https://example.com/a
+node agent/dist/cli.mjs capture https://example.com/a https://example.com/b --folder Tech --tag ai
+node agent/dist/cli.mjs capture --file urls.txt --wait-ms 25000
+node agent/dist/cli.mjs update plan.json --apply
+node agent/dist/cli.mjs job <jobId> --wait-ms 25000
+```
+
+`capture --file` 每行一个 URL（忽略空行与 `#` 开头注释），超过 2000 条或约 1.8 MiB 自动拆成多个任务顺序提交；`--preview` 只预演，`--no-wait` 等价 `--wait-ms 0`。退出码：`0` 成功/预览成功；`1` 有失败项或任务被取消；`2` 用法/配置错误；`3` 连接/鉴权/协议错误。Token 只从环境变量读取，不接受命令行参数。
+
+### 安全与隐私
+
+- 接口默认关闭，只监听 `127.0.0.1`；Token 存在 Obsidian 密钥库（ID `bookmarker-agent-api-token`），`data.json` 只保存普通设置（是否启用、端口、是否允许内网目标）。
+- 借用本机接口的 Agent 拥有书签的读写删权限；Token 会写进你给 Agent 的 MCP 配置/环境变量中，**不要把该配置提交到版本库**。怀疑泄露时在设置页 **重新生成 Token**，旧 Token 立即失效，然后更新配置并重启 MCP server。
+- 隐藏书签的密码只是面板 UI 的软锁；持有 Token 的 Agent 可以看到隐藏书签。这与“本机全信任”模型一致，但请不要把 Token 交给不可信的 Agent。
+
 ## 设置
 
 设置页涵盖：界面语言（English / 简体中文）；AI 提供商（Claude / OpenAI 兼容 / 启发式，API 基础 URL、密钥库中的 API 密钥、模型选择器、连接测试、服务商快速填充预设）；仓库布局（根文件夹、保存前是否确认）；书签栏（是否显示、显示多少个收藏书签）；预览行为（图片代理、截图兜底）；免费服务层（网站图标兜底、Wayback 快照）；分类行为（允许新标签、允许新文件夹、重复与同域名提示、最大标签数、摘要长度）；整理命令（批量上限、失效链接文件夹、默认失效链接修复方式）；Raindrop 导入的 API 令牌；以及面板「隐藏卡片」的锁定密码。AI 提供商和 Raindrop 令牌旁都有 **测试** 按钮用来检查配置是否可用。
@@ -200,22 +309,25 @@ image: "[[_bookmarks/_assets/The article title.png]]"
 - AI 分类器会把页面标题、描述和一段正文摘录发送给你配置的服务商（默认 Anthropic，或你设置的 OpenAI 兼容 / Anthropic 兼容端点）。想保持完全离线请使用启发式模式。
 - 图片代理（wsrv.nl）和截图兜底（Microlink）会看到你保存的图片和页面 URL。两者都是可选的，可在设置中关闭。
 - 隐藏卡片的密码是以哈希形式保存的软锁定，用于防止书签在面板上被随意看到，并非加密：隐藏的笔记在磁盘上仍是可读的普通 Markdown 文件。
+- Agent 接口默认关闭；启用后只监听 `127.0.0.1`，Token 存在 Obsidian 密钥库（不写入 `data.json`），但会写入你的 MCP 配置/环境变量。拿到 Token 的 Agent 可以读写删书签；不要把 MCP 配置提交到版本库，泄露时在设置页重新生成 Token。
 
 ## 实现方式
 
-采集管线为：校验 URL → 用 Obsidian 的 `requestUrl` 抓取 HTML → 用 `DOMParser` 提取元数据 → 解析预览图片 → 分类 → 可选确认 → 把笔记写入选定的子文件夹。所有网络和文件访问都通过 Obsidian API 完成，因此插件保持移动端安全，不依赖任何仅限 Node 的模块。分类器是可替换接口，包含 Claude（Anthropic Messages API）、OpenAI 兼容和启发式三种实现。`docs/architecture/` 中的 ADR-001 记录了“一键采集”的设计。
+采集管线为：校验 URL → 用 Obsidian 的 `requestUrl` 抓取 HTML → 用 `DOMParser` 提取元数据 → 解析预览图片 → 分类 → 可选确认 → 把笔记写入选定的子文件夹。所有网络和文件访问都通过 Obsidian API 完成，因此插件保持移动端安全，不依赖任何仅限 Node 的模块。UI 手动采集与 Agent API 共用无弹窗采集核心 `src/capture-core.ts`、写锁和查重索引；本机 HTTP 接口位于 `src/api/`（仅桌面端懒加载 `http`），stdio MCP 桥接位于 `agent/`。分类器是可替换接口，包含 Claude（Anthropic Messages API）、OpenAI 兼容和启发式三种实现。`docs/architecture/` 中的 ADR-001 记录了“一键采集”的设计，ADR-006 记录了 Agent 接口与 MCP 的架构决策。
 
 ## 开发
 
 ```bash
-npm install
-npm run dev     # esbuild 监听重建
-npm run build   # 类型检查 + 生产构建
+npm ci
+npm ci --prefix agent   # MCP 桥接依赖（Node 20+）
+npm run dev             # esbuild 监听重建（改动 agent/ 后需运行 node scripts/embed-bridge.mjs）
+npm run build           # 构建 agent → 内嵌桥接脚本 → 类型检查 → 生产构建
+npm run test:agent      # MCP 桥接测试（构建 dist/mcp.mjs 并运行 node:test）
 ```
 
 仅做类型检查：`npx tsc -noEmit -skipLibCheck`。
 
-单元测试位于 `test/`（包含 i18n 文案完整性检查、分类器请求/解析测试和密钥库迁移测试）。在 Windows 上 `npm test` 脚本使用了 POSIX 风格的环境变量写法，建议在 Git Bash 中运行。
+单元测试位于 `test/`（包含 i18n 文案完整性、分类器、密钥库迁移，以及 Agent API 的校验、任务队列、handler、查重索引、真实 HTTP 服务测试）和 `agent/test/`（桥接拆分、客户端错误映射、MCP stdio 冒烟测试）。在 Windows 上根目录 `npm test` 脚本使用了 POSIX 风格的环境变量写法，建议在 Git Bash 中运行，或改用 `npx tsc -p tsconfig.test.json` 后手动 `node --test`（设置 `NODE_PATH=test/stubs`）。
 
 ## 许可证
 

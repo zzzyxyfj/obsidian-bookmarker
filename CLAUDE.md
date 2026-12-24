@@ -10,10 +10,12 @@ TypeScript, Obsidian Plugin API, esbuild (standard `obsidian-sample-plugin` scaf
 Node for tooling, package manager: npm. Runtime npm deps for v1: none beyond `obsidian`.
 
 ## Commands
-- Install: `npm install`
-- Dev:     `npm run dev`      (esbuild watch)
-- Build:   `npm run build`    (tsc type-check + esbuild production bundle)
-- Type:    `tsc -noEmit -skipLibCheck`
+- Commands:
+  - Install: `npm install && npm ci --prefix agent` (agent deps are required for `npm run build`)
+  - Dev:     `npm run dev` (esbuild watch; rebuild embedded bridge with `node scripts/embed-bridge.mjs` after changing `agent/`)
+  - Build:   `npm run build` (agent build → embed bridge → tsc type-check → esbuild production bundle)
+  - Type:    `tsc -noEmit -skipLibCheck`
+  - Tests:   `npm test` (plugin), `npm run test:agent` (MCP bridge)
 
 ## Architecture
 Capture pipeline: validate URL → `requestUrl` fetch → DOMParser metadata extraction →
@@ -32,6 +34,17 @@ image download/fallback → classify → review modal → write note into chosen
   favicon fallback, Wayback archive snapshot.
 - Root folder `_bookmarks`; categories = subfolders; assets in `_bookmarks/_assets/`.
 - Settings via `PluginSettingTab` + `loadData`/`saveData`.
+- Agent API & MCP (v0.3.0, see `docs/plans/2026-12-24-agent-api-and-mcp.md` and ADR-006):
+  - `src/capture-core.ts`: headless capture (`prepareCapture`/`commitCaptureDraft`) shared by UI
+    `src/capture.ts` and API; optional budgets/overrides and `classifyBookmark` `onFallback`.
+  - `src/api/`: `service.ts` (operations, shared write lock via `plugin.runWriteExclusive`,
+    notices/audit), `duplicate-index.ts` (direct-read index), `jobs.ts` (interactive-priority
+    scheduler, budgets handled by service, waiters/filters/slimming), `handler.ts` (pure HTTP
+    router/auth), `server.ts` (desktop-only lazy `http` via `window.require`), `validate.ts`.
+  - `src/secrets.ts` also stores the Agent token (`bookmarker-agent-api-token`) in Keychain.
+  - `agent/`: independent Node 20+ package — official MCP SDK stdio server (14 tools) + CLI.
+    Built to `agent/dist/mcp.mjs`, embedded by `scripts/embed-bridge.mjs` into gitignored
+    `src/generated/bridge-source.ts`, installed by settings to `<plugin dir>/agent/mcp.mjs`.
 
 ## Gotchas
 - Mobile + desktop both supported (`isDesktopOnly: false`). Every constraint below exists
@@ -46,3 +59,10 @@ image download/fallback → classify → review modal → write note into chosen
   persisted. Do not lower `minAppVersion` below 1.11.4 without a fallback.
 - Never use `fetch`, Node modules, or hardcode `.obsidian` (see HTTP/DOM/File rules above).
 - All user-facing strings go through `t()` from `src/i18n.ts` (add the Chinese entry too).
+- Agent API server is the ONE exception to the no-Node-module rule, and only in desktop
+  `src/api/server.ts`: `http` is lazily loaded inside `start()` via `window.require("http")`;
+  `src/` must never statically import Node builtins (only `import type`). Outbound HTTP still
+  uses `requestUrl`. `agent/` is a separate Node package and not subject to plugin constraints.
+- `src/api/` strings are English agent-facing API/tool messages (not `t()`); user-visible
+  task Notices in `service.ts` still need Chinese entries in `src/i18n.ts`.
+- Never log tokens, request bodies or URL lists; Agent API audit lines carry counts only.

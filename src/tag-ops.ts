@@ -3,7 +3,30 @@ import { BookmarkerSettings } from "./settings";
 import { bookmarkNoteFiles } from "./organize-scan";
 import { normalizeTags } from "./tags";
 
-/** How many bookmark notes carry `tag` (case-insensitive). */
+/** Pure tag transform: replace `oldTag` with `replacement` (or remove when null),
+ * preserving order and deduplicating case-insensitively. */
+export function transformTagList(
+	current: string[],
+	oldTag: string,
+	replacement: string | null,
+): string[] {
+	const target = oldTag.toLowerCase();
+	const repl = replacement ? replacement.replace(/^#/, "").trim() : "";
+	const out: string[] = [];
+	const seen = new Set<string>();
+	for (const tag of current) {
+		const value = tag.toLowerCase() === target ? repl : tag;
+		if (!value) continue; // deletion, or an empty replacement
+		const key = value.toLowerCase();
+		if (!seen.has(key)) {
+			out.push(value);
+			seen.add(key);
+		}
+	}
+	return out;
+}
+
+/** How many bookmark notes contain `tag` (case-insensitive). */
 export function countTagUsage(app: App, settings: BookmarkerSettings, tag: string): number {
 	const target = tag.toLowerCase();
 	let count = 0;
@@ -26,7 +49,6 @@ export async function changeTagEverywhere(
 	replacement: string | null,
 ): Promise<number> {
 	const target = oldTag.toLowerCase();
-	const repl = replacement ? replacement.replace(/^#/, "").trim() : "";
 	let changed = 0;
 
 	for (const file of bookmarkNoteFiles(app, settings)) {
@@ -34,16 +56,7 @@ export async function changeTagEverywhere(
 		const tags = normalizeTags(fm?.tags);
 		if (!tags.some((t) => t.toLowerCase() === target)) continue;
 
-		const out: string[] = [];
-		const seen = new Set<string>();
-		for (const tag of tags) {
-			const value = tag.toLowerCase() === target ? repl : tag;
-			if (!value) continue; // deletion, or an empty replacement
-			if (!seen.has(value.toLowerCase())) {
-				out.push(value);
-				seen.add(value.toLowerCase());
-			}
-		}
+		const out = transformTagList(tags, oldTag, replacement);
 
 		try {
 			await app.fileManager.processFrontMatter(file, (f: Record<string, unknown>) => {

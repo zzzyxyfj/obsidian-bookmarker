@@ -18,7 +18,93 @@ export const SECRET_IDS = {
 	anthropicApiKey: "bookmarker-anthropic-api-key",
 	openaiApiKey: "bookmarker-openai-api-key",
 	raindropToken: "bookmarker-raindrop-token",
+	agentApiToken: "bookmarker-agent-api-token",
 } as const;
+
+/** Result of trying to create/rotate the Agent API bearer token. Never contains a plaintext fallback. */
+export interface AgentTokenResult {
+	token: string | null;
+	error?: string;
+}
+
+/** 32 random bytes as 64 lowercase hex characters, using the renderer's Web Crypto. */
+export function generateAgentToken(): string {
+	const bytes = new Uint8Array(32);
+	const c = typeof window !== "undefined" ? window.crypto : undefined;
+	if (!c?.getRandomValues) throw new Error("Web Crypto getRandomValues is unavailable");
+	c.getRandomValues(bytes);
+	let out = "";
+	for (const b of bytes) out += b.toString(16).padStart(2, "0");
+	return out;
+}
+
+export function readAgentToken(app: App): string {
+	return readSecret(app, SECRET_IDS.agentApiToken);
+}
+
+function storeVerifiedAgentToken(app: App, token: string): AgentTokenResult {
+	if (!app.secretStorage) {
+		return { token: null, error: "Obsidian Keychain (secretStorage) is not available" };
+	}
+	try {
+		app.secretStorage.setSecret(SECRET_IDS.agentApiToken, token);
+	} catch (error) {
+		return {
+			token: null,
+			error: `could not write to Obsidian Keychain: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
+	if (readAgentToken(app) !== token) {
+		return { token: null, error: "Obsidian Keychain did not return the stored token on verification" };
+	}
+	return { token };
+}
+
+/** Return the stored Agent token, generating and writing one if absent (with read-back verification). */
+export function ensureAgentToken(app: App): AgentTokenResult {
+	const existing = readAgentToken(app);
+	if (existing) return { token: existing };
+	if (!app.secretStorage) {
+		return { token: null, error: "Obsidian Keychain (secretStorage) is not available" };
+	}
+	let token: string;
+	try {
+		token = generateAgentToken();
+	} catch (error) {
+		return { token: null, error: error instanceof Error ? error.message : String(error) };
+	}
+	return storeVerifiedAgentToken(app, token);
+}
+
+/** Replace the stored Agent token; old tokens stop validating immediately. */
+export function rotateAgentToken(app: App): AgentTokenResult {
+	if (!app.secretStorage) {
+		return { token: null, error: "Obsidian Keychain (secretStorage) is not available" };
+	}
+	let token: string;
+	try {
+		token = generateAgentToken();
+	} catch (error) {
+		return { token: null, error: error instanceof Error ? error.message : String(error) };
+	}
+	return storeVerifiedAgentToken(app, token);
+}
+
+/** Fixed-length constant-time comparison (tokens are fixed-length random hex). */
+export function constantTimeEqual(a: string, b: string): boolean {
+	if (a.length !== b.length) return false;
+	let diff = 0;
+	for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+	return diff === 0;
+}
+
+/** True when `authorization` is exactly `Bearer <token>` (scheme case-insensitive). */
+export function verifyBearerToken(authorization: string | undefined, token: string): boolean {
+	if (!authorization || !token) return false;
+	const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
+	if (!match) return false;
+	return constantTimeEqual(match[1].trim(), token);
+}
 
 interface SecretFieldSpec {
 	legacyField: "anthropicApiKey" | "openaiApiKey" | "raindropToken";

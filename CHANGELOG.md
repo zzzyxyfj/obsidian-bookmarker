@@ -3,7 +3,22 @@
 All notable changes to Bookmarker are documented here. Versions follow the plugin's own
 `manifest.json`/`versions.json`, released by tag through `.github/workflows/release.yml`.
 
-## 0.1.30 — 2026-09-12
+## 0.3.0 — 2026-12-24
+
+### Added
+- **Local Agent API + MCP bridge**: opt-in desktop-only localhost HTTP API (`127.0.0.1`, bearer token in Obsidian Keychain, Host/Origin checks) that lets a same-machine Agent drive the real plugin pipeline. Settings → Bookmarker → Agent API can enable it, copy OpenCode/Claude Code MCP configs, copy/regenerate the token, toggle private-network targets and install the embedded bridge script with one click.
+- **14 MCP tools + CLI** (`agent/`): `status`, `get_taxonomy`, `list_bookmarks`, `get_bookmarks`, `preview_capture`, `capture_bookmark`, `capture_bookmarks` (background job, up to 2000 URLs, progress, cancel), `get_job`, `list_jobs`, `cancel_job`, `update_bookmarks`, `rename_tag`, `delete_tag`, `delete_bookmarks`. Mutations default to dry-run; deletes use Obsidian's trash and cover cleanup.
+- **Headless capture core** (`src/capture-core.ts`) with preparation budgets (fetch 20s / classify 60s / screenshot 15s / total 120s) and shared UI/API write lock; race-tolerant folder creation; service-level duplicate index built by direct reads; interactive single-item jobs prioritized between batch items.
+- Chinese/English UI strings for the Agent API section; new ADR-006, README sections, CI agent job and release bridge asset.
+
+## 0.2.0 — 2026-12-24
+
+### Added
+- English / Simplified Chinese UI with instant language switching.
+- Third-party AI providers (OpenAI-compatible and Anthropic-compatible custom endpoints), presets including OpenCode / OpenCode Go / Command Code, model picker, connection test.
+- Secure Keychain storage for API keys/tokens with automatic migration from legacy plaintext `data.json`.
+
+## 0.1.30 — 2026-12-12
 
 ### Added
 - Favicon fallback and automatic Wayback Machine snapshot now actually run: both settings existed in the UI before but were never read anywhere in the capture/refresh pipeline (#71).

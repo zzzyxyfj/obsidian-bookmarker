@@ -16,6 +16,35 @@ export interface TrashResult {
 	/** Notes whose deletion threw; already logged. */
 	failed: number;
 	coversRemoved: number;
+	/** Vault paths actually moved to trash (notes). */
+	trashedPaths: string[];
+	/** Vault paths whose deletion failed. */
+	failedPaths: string[];
+	/** Covers actually moved to trash. */
+	coversRemovedPaths: string[];
+}
+
+/**
+ * Covers that would be reclaimed if `notes` were trashed: downloaded by this
+ * plugin AND not referenced by any note outside `notes`. Shared by deletion
+ * previews and `trashBookmarks` so preview and apply agree.
+ */
+export function planDeletionCovers(
+	app: App,
+	settings: BookmarkerSettings,
+	notes: TFile[],
+): TFile[] {
+	const removed = new Set(notes.map((note) => note.path));
+	const covers = new Map<string, TFile>();
+	for (const note of notes) {
+		const asset = coverAsset(app, note);
+		if (asset && isDownloadedAsset(asset.path, settings)) covers.set(asset.path, asset);
+	}
+	const out: TFile[] = [];
+	for (const asset of covers.values()) {
+		if (!isReferenced(app, asset, removed)) out.push(asset);
+	}
+	return out;
 }
 
 /** The vault image a bookmark note uses as its cover. Null for a remote cover or none. */
@@ -47,6 +76,7 @@ export async function trashBookmarks(
 	}
 
 	const trashed: TFile[] = [];
+	const failedPaths: string[] = [];
 	let failed = 0;
 	for (const note of notes) {
 		try {
@@ -55,6 +85,7 @@ export async function trashBookmarks(
 			trashed.push(note);
 		} catch (error) {
 			failed++;
+			failedPaths.push(note.path);
 			console.warn(`[bookmarker] delete failed for ${note.path}:`, error);
 		}
 	}
@@ -64,12 +95,14 @@ export async function trashBookmarks(
 	// asset is found by the scan below and kept.
 	const removed = new Set(trashed.map((file) => file.path));
 	let coversRemoved = 0;
+	const coversRemovedPaths: string[] = [];
 	let registryChanged = false;
 	for (const asset of covers.values()) {
 		if (isReferenced(app, asset, removed)) continue;
 		try {
 			await app.fileManager.trashFile(asset);
 			coversRemoved++;
+			coversRemovedPaths.push(asset.path);
 			const index = settings.downloadedAssets.indexOf(asset.path);
 			if (index !== -1) {
 				settings.downloadedAssets.splice(index, 1);
@@ -81,7 +114,14 @@ export async function trashBookmarks(
 	}
 	if (registryChanged) await plugin.saveSettings();
 
-	return { trashed, failed, coversRemoved };
+	return {
+		trashed,
+		failed,
+		coversRemoved,
+		trashedPaths: trashed.map((f) => f.path),
+		failedPaths,
+		coversRemovedPaths,
+	};
 }
 
 /**

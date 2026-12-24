@@ -29,8 +29,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install agent dependencies
+        run: npm ci --prefix agent
+
       - name: Build
         run: npm run build
+
+      - name: Prepare standalone MCP bridge asset
+        run: cp agent/dist/mcp.mjs "bookmarker-agent-${GITHUB_REF#refs/tags/}.mjs"
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4
@@ -39,6 +45,7 @@ jobs:
             main.js
             manifest.json
             styles.css
+            bookmarker-agent-*.mjs
 
       - name: Create release
         env:
@@ -48,4 +55,4 @@ jobs:
           gh release create "$tag" \
             --title "$tag" \
             --generate-notes \
-            main.js manifest.json styles.css
+            main.js manifest.json styles.css "bookmarker-agent-${tag}.mjs"

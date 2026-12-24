@@ -52,7 +52,15 @@ export async function ensureFolder(app: App, path: string): Promise<void> {
 				t("a file already exists where a folder is expected: {path}", { path: current }),
 			);
 		}
-		await app.vault.createFolder(current);
+		try {
+			await app.vault.createFolder(current);
+		} catch (error) {
+			// Another writer (API task / manual capture) may have created it between
+			// the lookup and the create call. Re-check before failing.
+			const now = app.vault.getAbstractFileByPath(current);
+			if (now instanceof TFolder) continue;
+			throw error;
+		}
 	}
 }
 

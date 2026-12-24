@@ -1,0 +1,24 @@
+{
+  "name": "bookmarker-agent",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "stdio MCP server and CLI bridge for Obsidian Bookmarker's localhost Agent API.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node esbuild.config.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node esbuild.config.mjs && node esbuild.config.mjs test && node --test \"test-dist/test/*.test.js\""
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "esbuild": "0.20.0",
+    "typescript": "5.3.3"
+  }
+}

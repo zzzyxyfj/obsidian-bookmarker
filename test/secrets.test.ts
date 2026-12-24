@@ -2,11 +2,16 @@ import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import type { App } from "obsidian";
 import {
+	ensureAgentToken,
+	generateAgentToken,
 	hydrateRuntimeSecrets,
 	migrateLegacySecrets,
 	persistedSettings,
+	readAgentToken,
 	readSecret,
+	rotateAgentToken,
 	SECRET_IDS,
+	verifyBearerToken,
 	writeSecret,
 } from "../src/secrets";
 import { BookmarkerSettings, DEFAULT_SETTINGS } from "../src/settings";
@@ -134,4 +139,51 @@ void test("persistedSettings strips runtime secrets and keeps only Keychain IDs"
 	assert.equal(persisted.raindropSecretId, "id-raindrop");
 	// The live settings object keeps its runtime values.
 	assert.equal(s.anthropicApiKey, "sk-ant");
+});
+
+void test("Agent token: generate/ensure/rotate use the Keychain with read-back verification", () => {
+	const g = globalThis as unknown as { window?: unknown };
+	if (typeof g.window === "undefined") g.window = globalThis;
+	const token1 = generateAgentToken();
+	const token2 = generateAgentToken();
+	assert.match(token1, /^[0-9a-f]{64}$/);
+	assert.notEqual(token1, token2);
+
+	const { app, store } = fakeApp();
+	const first = ensureAgentToken(app);
+	assert.ok(first.token);
+	assert.equal(store.get(SECRET_IDS.agentApiToken), first.token);
+	assert.equal(readAgentToken(app), first.token);
+	// Second call returns the existing token without rotating it.
+	assert.equal(ensureAgentToken(app).token, first.token);
+	const rotated = rotateAgentToken(app);
+	assert.ok(rotated.token && rotated.token !== first.token);
+	assert.equal(store.get(SECRET_IDS.agentApiToken), rotated.token);
+
+	// Unavailable Keychain: never returns a token or plaintext fallback.
+	const unavailable = ensureAgentToken({} as unknown as App);
+	assert.equal(unavailable.token, null);
+	assert.ok(unavailable.error);
+	// A Keychain that does not return what was written also fails verification.
+	let written = false;
+	const broken = {
+		secretStorage: {
+			setSecret() {
+				written = true;
+			},
+			getSecret: () => (written ? "different" : null),
+			listSecrets: () => [],
+		},
+	} as unknown as App;
+	assert.equal(ensureAgentToken(broken).token, null);
+});
+
+void test("verifyBearerToken is case-insensitive on the scheme and rejects wrong tokens", () => {
+	const token = "a".repeat(64);
+	assert.equal(verifyBearerToken(`Bearer ${token}`, token), true);
+	assert.equal(verifyBearerToken(`bearer ${token}`, token), true);
+	assert.equal(verifyBearerToken(`Bearer ${"b".repeat(64)}`, token), false);
+	assert.equal(verifyBearerToken("Basic abc", token), false);
+	assert.equal(verifyBearerToken(undefined, token), false);
+	assert.equal(verifyBearerToken(`Bearer ${token}`, ""), false);
 });

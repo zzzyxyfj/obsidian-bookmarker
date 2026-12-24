@@ -7,6 +7,7 @@ import {
 	Taxonomy,
 } from "./types";
 import { t } from "./i18n";
+import { isTimeoutError, withTimeout } from "./timeout";
 
 export const ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com";
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -204,26 +205,63 @@ export function hasProviderConfig(settings: ProviderSettings): boolean {
  * result is always post-processed against the taxonomy and settings (tag/folder
  * intersection, maxTags clamp).
  */
+/** Optional behaviour switches for {@link classifyBookmark} (used by the headless
+ * Agent API; existing callers pass nothing and keep the old Notice+fallback behaviour). */
+export interface ClassifyOptions {
+	/** Called when an AI provider fails fast and we fall back to the offline heuristic. */
+	onFallback?: (info: { mode: "claude" | "openai"; error: string }) => void;
+	/** If set, an AI call that does not settle in time throws TimeoutError instead of falling back. */
+	timeoutMs?: number;
+}
+
+function classifierCall<T>(promise: Promise<T>, timeoutMs?: number): Promise<T> {
+	if (!timeoutMs || timeoutMs <= 0) return promise;
+	return withTimeout(promise, timeoutMs);
+}
+
 export async function classifyBookmark(
 	settings: BookmarkerSettings,
 	input: BookmarkInput,
 	taxonomy: Taxonomy,
+	options?: ClassifyOptions,
 ): Promise<ClassificationResult> {
 	if (settings.classifierMode === "claude" && hasProviderConfig(settings)) {
 		try {
-			const raw = await new ClaudeClassifier(settings).classifyRaw(input, taxonomy);
+			const raw = await classifierCall(
+				new ClaudeClassifier(settings).classifyRaw(input, taxonomy),
+				options?.timeoutMs,
+			);
 			return postProcess(raw, taxonomy, settings);
-		} catch {
+		} catch (error) {
+			if (isTimeoutError(error)) throw error;
 			// Surface the degradation so a misconfigured key isn't silently ignored.
-			new Notice(t("Bookmarker: Claude classifier failed, using the offline heuristic."));
+			if (options?.onFallback) {
+				options.onFallback({
+					mode: "claude",
+					error: error instanceof Error ? error.message : String(error),
+				});
+			} else {
+				new Notice(t("Bookmarker: Claude classifier failed, using the offline heuristic."));
+			}
 		}
 	} else if (settings.classifierMode === "openai" && hasProviderConfig(settings)) {
 		try {
-			const raw = await new OpenAICompatibleClassifier(settings).classifyRaw(input, taxonomy);
+			const raw = await classifierCall(
+				new OpenAICompatibleClassifier(settings).classifyRaw(input, taxonomy),
+				options?.timeoutMs,
+			);
 			return postProcess(raw, taxonomy, settings);
-		} catch {
+		} catch (error) {
+			if (isTimeoutError(error)) throw error;
 			// Surface the degradation so a misconfigured endpoint/model isn't silently ignored.
-			new Notice(t("Bookmarker: AI classifier failed, using the offline heuristic."));
+			if (options?.onFallback) {
+				options.onFallback({
+					mode: "openai",
+					error: error instanceof Error ? error.message : String(error),
+				});
+			} else {
+				new Notice(t("Bookmarker: AI classifier failed, using the offline heuristic."));
+			}
 		}
 	}
 	try {

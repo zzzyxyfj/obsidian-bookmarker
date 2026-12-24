@@ -1,4 +1,4 @@
-import { Editor, Notice, Plugin, setTooltip } from "obsidian";
+import { Editor, normalizePath, Notice, Platform, Plugin, setTooltip } from "obsidian";
 import {
 	BookmarkerSettings,
 	BookmarkerSettingTab,
@@ -18,7 +18,26 @@ import { deduplicateBookmarks } from "./organize-dedup";
 import { cleanUpBrokenLinks } from "./organize-broken";
 import { bulkRetagBookmarks, suggestFolderMoves } from "./organize-ai";
 import { setLanguage, t } from "./i18n";
-import { hydrateRuntimeSecrets, migrateLegacySecrets, persistedSettings } from "./secrets";
+import {
+	ensureAgentToken,
+	hydrateRuntimeSecrets,
+	migrateLegacySecrets,
+	persistedSettings,
+	rotateAgentToken,
+} from "./secrets";
+import { WaybackPacer } from "./api/wayback-pacer";
+import { triggerWaybackSnapshot } from "./archive";
+import { AgentApiService } from "./api/service";
+import { AgentApiServer } from "./api/server";
+import { BRIDGE_SOURCE, BRIDGE_VERSION } from "./generated/bridge-source";
+
+export interface AgentApiStatus {
+	state: "disabled" | "starting" | "running" | "error";
+	port: number;
+	error?: string;
+	/** True on mobile / environments where the API cannot run at all. */
+	desktopOnly?: boolean;
+}
 
 /** Raw (unprefixed) ids of every command this plugin registers. */
 const COMMAND_IDS = [
@@ -41,9 +60,19 @@ export default class BookmarkerPlugin extends Plugin {
 	private bar!: BookmarkBar;
 	/** Ribbon buttons kept so their tooltips can be re-translated in place. */
 	private readonly ribbonEls: Array<{ el: HTMLElement; titleKey: string }> = [];
+	/** Runtime-only FIFO write lock shared by UI capture commits and the Agent API. */
+	private writeQueue: Promise<unknown> = Promise.resolve();
+	/** Best-effort Wayback pacer used by API capture jobs. */
+	waybackPacer!: WaybackPacer;
+	private agentApiService: AgentApiService | null = null;
+	private agentApiServer: AgentApiServer | null = null;
+	private agentApiStatus: AgentApiStatus = { state: "disabled", port: 27125 };
+	private agentApiSyncTask: Promise<void> = Promise.resolve();
+	private agentApiNoTokenNoticeShown = false;
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
+		this.waybackPacer = new WaybackPacer(triggerWaybackSnapshot);
 		this.addChild((this.bar = new BookmarkBar(this)));
 		this.registerCommands();
 
@@ -80,9 +109,183 @@ export default class BookmarkerPlugin extends Plugin {
 		);
 
 		this.addSettingTab(new BookmarkerSettingTab(this.app, this));
+		void this.syncAgentApi();
 	}
 
-	onunload(): void {}
+	onunload(): void {
+		this.agentApiService?.shutdown();
+		this.waybackPacer?.clear();
+		const server = this.agentApiServer;
+		this.agentApiServer = null;
+		this.agentApiStatus = {
+			state: "disabled",
+			port: this.agentApiStatus.port,
+			desktopOnly: !Platform.isDesktopApp,
+		};
+		if (server) void server.stop().catch(() => undefined);
+	}
+
+	/** Run a vault write under the plugin-wide FIFO lock (capture commits, API mutations). */
+	runWriteExclusive<T>(task: () => Promise<T>): Promise<T> {
+		const run = this.writeQueue.then(task, task);
+		this.writeQueue = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
+	}
+
+	getAgentApiStatus(): AgentApiStatus {
+		return { ...this.agentApiStatus };
+	}
+
+	/** Serialize start/stop/restart requests so rapid toggling cannot race on the port. */
+	syncAgentApi(): Promise<void> {
+		this.agentApiSyncTask = this.agentApiSyncTask.then(
+			() => this.doSyncAgentApi(),
+			() => this.doSyncAgentApi(),
+		);
+		return this.agentApiSyncTask;
+	}
+
+	private async doSyncAgentApi(): Promise<void> {
+		const port = this.settings.agentApiPort;
+		const validPort = Number.isInteger(port) && port >= 1024 && port <= 65535;
+		const desktop = Platform.isDesktopApp;
+		const want = desktop && this.settings.agentApiEnabled;
+		if (!want) {
+			await this.stopAgentServer();
+			this.agentApiStatus = {
+				state: "disabled",
+				port: validPort ? port : 27125,
+				desktopOnly: !desktop,
+			};
+			return;
+		}
+		if (!validPort) {
+			await this.stopAgentServer();
+			this.agentApiStatus = {
+				state: "error",
+				port: 27125,
+				error: "port must be between 1024 and 65535",
+			};
+			return;
+		}
+		const tokenResult = ensureAgentToken(this.app);
+		if (!tokenResult.token) {
+			await this.stopAgentServer();
+			this.agentApiStatus = {
+				state: "error",
+				port,
+				error: tokenResult.error ?? "could not create an Agent API token in Obsidian's Keychain",
+			};
+			if (!this.agentApiNoTokenNoticeShown) {
+				this.agentApiNoTokenNoticeShown = true;
+				new Notice(
+					t("Bookmarker: Agent API cannot start — {reason}", {
+						reason: tokenResult.error ?? "Keychain unavailable",
+					}),
+				);
+			}
+			return;
+		}
+		this.agentApiNoTokenNoticeShown = false;
+		if (this.agentApiServer?.running && this.agentApiServer.port === port) {
+			this.agentApiServer.setToken(tokenResult.token);
+			this.agentApiStatus = { state: "running", port };
+			return;
+		}
+		await this.stopAgentServer();
+		this.agentApiStatus = { state: "starting", port };
+		try {
+			if (!this.agentApiService) this.agentApiService = new AgentApiService(this);
+			this.agentApiServer = new AgentApiServer(this.agentApiService);
+			await this.agentApiServer.start(port, tokenResult.token);
+			this.agentApiStatus = { state: "running", port };
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			this.agentApiServer = null;
+			this.agentApiStatus = { state: "error", port, error: message };
+			new Notice(t("Bookmarker: Agent API failed to start — {message}", { message }));
+		}
+	}
+
+	private async stopAgentServer(): Promise<void> {
+		const server = this.agentApiServer;
+		this.agentApiServer = null;
+		if (server) {
+			try {
+				await server.stop();
+			} catch {
+				// ignore close errors during restart/unload
+			}
+		}
+	}
+
+	/** Replace the Keychain token; running servers use it immediately, old tokens get 401. */
+	async rotateAgentApiToken(): Promise<{ token: string | null; error?: string }> {
+		const result = rotateAgentToken(this.app);
+		if (result.token && this.agentApiServer?.running) {
+			this.agentApiServer.setToken(result.token);
+		}
+		return result;
+	}
+
+	getAgentBridgeRelativePath(): string {
+		const dir = normalizePath(
+			this.manifest.dir || `${this.app.vault.configDir}/plugins/${this.manifest.id}`,
+		);
+		return normalizePath(`${dir}/agent/mcp.mjs`);
+	}
+
+	async getAgentBridgeState(): Promise<{
+		installed: boolean;
+		installedVersion: string | null;
+		embeddedVersion: string;
+		available: boolean;
+		relativePath: string;
+	}> {
+		const relativePath = this.getAgentBridgeRelativePath();
+		const available = BRIDGE_SOURCE.length > 0;
+		let installed = false;
+		let installedVersion: string | null = null;
+		try {
+			const adapter = this.app.vault.adapter;
+			if (await adapter.exists(relativePath)) {
+				installed = true;
+				const head = (await adapter.read(relativePath)).slice(0, 80);
+				const m = /bookmarker-agent\s+([0-9A-Za-z.+-]+)/.exec(head);
+				installedVersion = m ? m[1] : "unknown";
+			}
+		} catch {
+			installed = false;
+		}
+		return { installed, installedVersion, embeddedVersion: BRIDGE_VERSION, available, relativePath };
+	}
+
+	async installAgentBridge(): Promise<{ ok: boolean; path?: string; error?: string }> {
+		if (!BRIDGE_SOURCE) {
+			return { ok: false, error: t("This build does not embed the bridge script yet.") };
+		}
+		const relativePath = this.getAgentBridgeRelativePath();
+		const dir = relativePath.slice(0, relativePath.lastIndexOf("/"));
+		try {
+			const adapter = this.app.vault.adapter;
+			try {
+				await adapter.mkdir(dir);
+			} catch {
+				// Directory may already exist.
+			}
+			await adapter.write(relativePath, BRIDGE_SOURCE);
+			const check = await adapter.read(relativePath);
+			if (check.length !== BRIDGE_SOURCE.length) {
+				return { ok: false, error: "bridge file verification failed" };
+			}
+			return { ok: true, path: relativePath };
+		} catch (error) {
+			return { ok: false, error: error instanceof Error ? error.message : String(error) };
+		}
+	}
 
 	/** Register every palette command with its name in the active language. */
 	private registerCommands(): void {
