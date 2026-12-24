@@ -411,6 +411,11 @@
 	outline-offset: -1px;
 }
 
+/* Dragging bookmark cards/list rows onto a category row */
+.bookmarker-tree-row.bookmarker-drop-inside .bookmarker-tree-label {
+	color: var(--text-accent);
+}
+
 .bookmarker-tree-row.bookmarker-drop-before {
 	box-shadow: inset 0 2px 0 var(--interactive-accent);
 }
@@ -717,6 +722,19 @@
 	height: 100%;
 	object-fit: cover;
 	display: block;
+	-webkit-user-drag: none;
+}
+
+.bookmarker-card[draggable="true"],
+.bookmarker-list-row[draggable="true"],
+.bookmarker-headline-row[draggable="true"] {
+	cursor: grab;
+}
+
+.bookmarker-card.is-dragging,
+.bookmarker-list-row.is-dragging,
+.bookmarker-headline-row.is-dragging {
+	opacity: 0.45;
 }
 
 .bookmarker-card-cover-empty {
@@ -884,6 +902,7 @@
 	height: 100%;
 	object-fit: cover;
 	display: block;
+	-webkit-user-drag: none;
 }
 
 .bookmarker-list-body {

@@ -62,6 +62,7 @@ import { AnnotateModal } from "./annotate-modal";
 import { ManageTagModal } from "./manage-tag-modal";
 import { changeTagEverywhere, countTagUsage } from "./tag-ops";
 import { refreshBookmarkCard } from "./refresh-card";
+import { BOOKMARK_DRAG_MIME, dragBookmarkPaths } from "./bookmark-dnd";
 import { hashPassword, PasswordPromptModal } from "./password-modal";
 import { ConfirmModal } from "./confirm-modal";
 import { TextPromptModal } from "./text-prompt-modal";
@@ -123,6 +124,8 @@ export class BookmarkView extends ItemView {
 	private treeExpandedReady = false;
 	/** Category path currently being dragged in the tree sidebar, if any. */
 	private draggingCategoryPath: string | null = null;
+	/** Bookmark note paths currently being dragged from the grid/list, if any. */
+	private draggingBookmarkPaths: string[] = [];
 	private savedFilterSelectEl: HTMLSelectElement | null = null;
 	private tagSectionEl!: HTMLElement;
 	private countEl!: HTMLElement;
@@ -576,6 +579,7 @@ export class BookmarkView extends ItemView {
 			icon: "inbox",
 			active: this.activeCategory === "",
 			onSelect: () => this.selectTreeCategory(""),
+			dropCategoryPath: "",
 		});
 		if (expandablePaths.length > 0) {
 			const actions = sidebar.createDiv({ cls: "bookmarker-tree-actions" });
@@ -626,6 +630,7 @@ export class BookmarkView extends ItemView {
 			active: this.activeCategory === node.path,
 			hasChildren,
 			expanded,
+			dropCategoryPath: node.path,
 			onToggle: () => {
 				if (this.expandedTree.has(node.path)) this.expandedTree.delete(node.path);
 				else this.expandedTree.add(node.path);
@@ -654,6 +659,8 @@ export class BookmarkView extends ItemView {
 			onToggle?: () => void;
 			onSelect: () => void;
 			onMenu?: (event: MouseEvent) => void;
+			/** Relative category path that accepts dragged bookmarks; "" is the root. Omit for non-targets. */
+			dropCategoryPath?: string;
 		},
 	): HTMLElement {
 		const row = container.createEl("button", {
@@ -693,6 +700,9 @@ export class BookmarkView extends ItemView {
 			});
 		}
 		row.addEventListener("click", () => opts.onSelect());
+		if (opts.dropCategoryPath !== undefined) {
+			this.bindBookmarkDropTarget(row, opts.dropCategoryPath);
+		}
 		return row;
 	}
 
@@ -756,13 +766,17 @@ export class BookmarkView extends ItemView {
 
 		row.addEventListener("dragend", () => this.clearTreeDropState());
 
-		row.addEventListener("dragleave", () => {
+		row.addEventListener("dragleave", (event) => {
+			const related = event.relatedTarget;
+			if (related instanceof Node && row.contains(related)) return;
 			row.removeClass("bookmarker-drop-before");
 			row.removeClass("bookmarker-drop-after");
 			row.removeClass("bookmarker-drop-inside");
 		});
 
 		row.addEventListener("dragover", (event) => {
+			// A dragged bookmark card handled this first; keep its highlight.
+			if (event.defaultPrevented) return;
 			const source = this.draggingCategoryPath;
 			if (!source) return;
 			const placement = this.treeDropPlacement(row, event.clientY);
@@ -780,6 +794,7 @@ export class BookmarkView extends ItemView {
 		});
 
 		row.addEventListener("drop", (event) => {
+			if (event.defaultPrevented) return;
 			event.preventDefault();
 			event.stopPropagation();
 			const source = this.draggingCategoryPath;
@@ -789,6 +804,141 @@ export class BookmarkView extends ItemView {
 			if (!this.isTreeDropAllowed(source, node.path, placement)) return;
 			void this.handleCategoryDrop(source, node.path, placement);
 		});
+	}
+
+	private clearBookmarkDragState(): void {
+		this.draggingBookmarkPaths = [];
+		this.clearTreeDropIndicators();
+	}
+
+	/** Whether a dragged bookmark would actually change folder when dropped on `categoryPath`. */
+	private isBookmarkDropAllowed(categoryPath: string): boolean {
+		if (this.draggingBookmarkPaths.length === 0) return false;
+		const root = normalizePath(this.plugin.settings.rootFolder);
+		const targetDir = categoryPath ? normalizePath(`${root}/${categoryPath}`) : root;
+		const dragged = new Set(this.draggingBookmarkPaths);
+		return this.items.some(
+			(item) =>
+				dragged.has(item.file.path) &&
+				normalizePath(item.file.parent?.path ?? "") !== targetDir,
+		);
+	}
+
+	/** Accept dragged bookmark cards/rows on a folder row ("" = Uncategorized root). */
+	private bindBookmarkDropTarget(row: HTMLElement, categoryPath: string): void {
+		row.addEventListener("dragover", (event) => {
+			if (this.draggingBookmarkPaths.length === 0) return;
+			if (!this.isBookmarkDropAllowed(categoryPath)) return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+			this.clearTreeDropIndicators();
+			row.addClass("bookmarker-drop-inside");
+		});
+
+		row.addEventListener("dragleave", (event) => {
+			const related = event.relatedTarget;
+			if (related instanceof Node && row.contains(related)) return;
+			row.removeClass("bookmarker-drop-inside");
+		});
+
+		row.addEventListener("drop", (event) => {
+			if (this.draggingBookmarkPaths.length === 0) return;
+			if (!this.isBookmarkDropAllowed(categoryPath)) return;
+			event.preventDefault();
+			event.stopPropagation();
+			const paths = [...this.draggingBookmarkPaths];
+			this.clearBookmarkDragState();
+			void this.moveBookmarkPathsToCategory(paths, categoryPath);
+		});
+	}
+
+	/** Make a card/list/headline row draggable onto tree categories. */
+	private bindBookmarkDrag(el: HTMLElement, item: BookmarkItem): void {
+		el.setAttr("draggable", "true");
+		el.addEventListener("dragstart", (event) => {
+			const target = event.target;
+			if (
+				target instanceof Element &&
+				target.closest(
+					"input, textarea, button, a, .bookmarker-card-star, .bookmarker-list-star, .bookmarker-headline-star",
+				)
+			) {
+				event.preventDefault();
+				return;
+			}
+			const known = new Set(this.items.map((i) => i.file.path));
+			const paths = dragBookmarkPaths(item.file.path, this.selected).filter((path) =>
+				known.has(path),
+			);
+			if (paths.length === 0) paths.push(item.file.path);
+			this.draggingBookmarkPaths = paths;
+			const dt = event.dataTransfer;
+			if (dt) {
+				dt.effectAllowed = "move";
+				dt.setData(BOOKMARK_DRAG_MIME, JSON.stringify(paths));
+				dt.setData(
+					"text/plain",
+					paths.length > 1 ? `${paths.length} bookmarks` : item.title,
+				);
+			}
+			el.addClass("is-dragging");
+			event.stopPropagation();
+		});
+		el.addEventListener("dragend", () => {
+			el.removeClass("is-dragging");
+			this.clearBookmarkDragState();
+		});
+	}
+
+	/** Move dragged bookmarks into a category folder ("" = root / Uncategorized). */
+	private async moveBookmarkPathsToCategory(paths: string[], rel: string): Promise<void> {
+		const wanted = new Set(paths);
+		const dragged = this.items.filter((item) => wanted.has(item.file.path));
+		if (dragged.length === 0) return;
+		const root = normalizePath(this.plugin.settings.rootFolder);
+		const cleanRel = sanitizeFolderPath(rel);
+		const targetDir = cleanRel ? normalizePath(`${root}/${cleanRel}`) : root;
+		const folderLabel = cleanRel || t("Uncategorized");
+		let moved = 0;
+		let firstError = "";
+		try {
+			await ensureFolder(this.app, targetDir);
+			const targetFolder = this.app.vault.getAbstractFileByPath(targetDir);
+			if (!(targetFolder instanceof TFolder)) {
+				throw new Error(t("Folder not found: {path}", { path: folderLabel }));
+			}
+			for (const item of dragged) {
+				if (normalizePath(item.file.parent?.path ?? "") === targetDir) continue;
+				const oldPath = item.file.path;
+				const dest = this.uniqueTargetFilePath(targetFolder, item.file);
+				if (dest === oldPath) continue;
+				try {
+					await this.app.fileManager.renameFile(item.file, dest);
+					this.selected.delete(oldPath);
+					moved++;
+				} catch (error) {
+					if (!firstError) {
+						firstError = error instanceof Error ? error.message : String(error);
+					}
+				}
+			}
+		} catch (error) {
+			if (!firstError) {
+				firstError = error instanceof Error ? error.message : String(error);
+			}
+		}
+		if (moved > 0) {
+			new Notice(
+				t("Moved {count} bookmark(s) to {folder}.", {
+					count: moved,
+					folder: folderLabel,
+				}),
+			);
+		}
+		if (firstError) {
+			new Notice(t("Move failed: {msg}", { msg: firstError }));
+		}
 	}
 
 	private siblingPathsInTree(parentPath: string): string[] {
@@ -2609,7 +2759,9 @@ export class BookmarkView extends ItemView {
 
 		const source = resolveCover(this.app, item.image, item.file.path);
 		if (source.kind !== "none") {
-			cover.createEl("img", { attr: { src: source.src, loading: "lazy" } });
+			cover.createEl("img", {
+				attr: { src: source.src, loading: "lazy", draggable: "false" },
+			});
 		} else {
 			cover.addClass("bookmarker-card-cover-empty");
 			// A wikilink that no longer resolves reads as "missing", not "never had one".
@@ -2647,6 +2799,7 @@ export class BookmarkView extends ItemView {
 		}
 
 		this.bindOpenAndMenu(card, item);
+		this.bindBookmarkDrag(card, item);
 	}
 
 	private renderListRow(item: BookmarkItem): void {
@@ -2662,7 +2815,9 @@ export class BookmarkView extends ItemView {
 		const cover = row.createDiv({ cls: "bookmarker-list-cover" });
 		const source = resolveCover(this.app, item.image, item.file.path);
 		if (source.kind !== "none") {
-			cover.createEl("img", { attr: { src: source.src, loading: "lazy" } });
+			cover.createEl("img", {
+				attr: { src: source.src, loading: "lazy", draggable: "false" },
+			});
 		} else {
 			const missing = parseWikilink(item.image) !== null;
 			cover.setText(missing ? t("Missing cover") : item.domain || t("No cover"));
@@ -2691,6 +2846,7 @@ export class BookmarkView extends ItemView {
 		this.bindStarToggle(star, item);
 
 		this.bindOpenAndMenu(row, item);
+		this.bindBookmarkDrag(row, item);
 	}
 
 	private renderHeadlineRow(item: BookmarkItem): void {
@@ -2718,6 +2874,7 @@ export class BookmarkView extends ItemView {
 		this.bindStarToggle(star, item);
 
 		this.bindOpenAndMenu(row, item);
+		this.bindBookmarkDrag(row, item);
 	}
 
 	private showCardMenu(event: MouseEvent, item: BookmarkItem): void {
@@ -3014,18 +3171,7 @@ export class BookmarkView extends ItemView {
 	}
 
 	private async doMove(item: BookmarkItem, rel: string): Promise<void> {
-		const root = normalizePath(this.plugin.settings.rootFolder);
-		const targetDir = rel ? normalizePath(`${root}/${rel}`) : root;
-		const newPath = normalizePath(`${targetDir}/${item.file.basename}.md`);
-		if (newPath === item.file.path) return;
-		try {
-			// Create the category folder (and parents) when it is new.
-			await ensureFolder(this.app, targetDir);
-			await this.app.fileManager.renameFile(item.file, newPath);
-		} catch (error) {
-			const msg = error instanceof Error ? error.message : String(error);
-			new Notice(t("Move failed: {msg}", { msg }));
-		}
+		await this.moveBookmarkPathsToCategory([item.file.path], rel);
 	}
 
 	private async regenerateTags(item: BookmarkItem): Promise<void> {

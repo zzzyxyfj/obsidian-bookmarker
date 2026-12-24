@@ -370,6 +370,7 @@ const zh: Record<string, string> = {
 		"删除失败——详情请查看控制台。",
 	"Failed to update hidden: {msg}": "更新隐藏状态失败：{msg}",
 	"Move failed: {msg}": "移动失败：{msg}",
+	"Moved {count} bookmark(s) to {folder}.": "已将 {count} 个书签移动到 {folder}。",
 	"Fetching tags…": "正在获取标签…",
 	"Failed to update tags: {msg}": "更新标签失败：{msg}",
 	"Regenerate tags failed: {msg}": "重新生成标签失败：{msg}",
