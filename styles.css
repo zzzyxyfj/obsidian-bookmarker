@@ -736,6 +736,8 @@
 .bookmarker-list-row.is-dragging,
 .bookmarker-headline-row.is-dragging {
 	opacity: 0.45;
+	transform: scale(0.92);
+	transform-origin: center;
 }
 
 .bookmarker-card-cover-empty {
