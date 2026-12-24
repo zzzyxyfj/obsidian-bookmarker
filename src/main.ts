@@ -11,6 +11,8 @@ import { BOOKMARK_VIEW_TYPE, BookmarkView } from "./bookmark-view";
 import { BookmarkBar } from "./bookmark-bar";
 import { checkBrokenLinks } from "./link-check";
 import { ImportModal } from "./import-modal";
+import { ExportModal } from "./export-modal";
+import { resolveExportFolder } from "./export-writer";
 import { fetchRaindropItems } from "./raindrop";
 import { importBookmarks } from "./import-writer";
 import { BookmarkSuggestModal, listBookmarkFiles } from "./bookmark-suggest";
@@ -18,6 +20,10 @@ import { deduplicateBookmarks } from "./organize-dedup";
 import { cleanUpBrokenLinks } from "./organize-broken";
 import { bulkRetagBookmarks, suggestFolderMoves } from "./organize-ai";
 import { setLanguage, t } from "./i18n";
+import { normalizeSavedFilters } from "./saved-filters";
+import { normalizeCategoryOrder } from "./category-ops";
+import { loadBookmarks } from "./bookmark-data";
+import { isReminderDue } from "./reading";
 import {
 	ensureAgentToken,
 	hydrateRuntimeSecrets,
@@ -49,6 +55,8 @@ const COMMAND_IDS = [
 	"organize-fix-broken-links",
 	"organize-retag",
 	"organize-suggest-folders",
+	"clean-up-empty-categories",
+	"export-bookmarks",
 	"import-bookmarks",
 	"import-from-raindrop",
 	"insert-bookmark-link",
@@ -110,6 +118,22 @@ export default class BookmarkerPlugin extends Plugin {
 
 		this.addSettingTab(new BookmarkerSettingTab(this.app, this));
 		void this.syncAgentApi();
+		this.app.workspace.onLayoutReady(() => this.notifyDueReminders());
+	}
+
+	/** One summary Notice per plugin load when any unfinished bookmark reminder is due. */
+	private notifyDueReminders(): void {
+		const due = loadBookmarks(this.app, this.settings).filter(
+			(item) =>
+				item.reminderAt !== "" &&
+				isReminderDue(item.reminderAt) &&
+				item.readingStatus !== "done",
+		);
+		if (due.length > 0) {
+			new Notice(
+				t("Bookmarker: {count} bookmark reminder(s) are due.", { count: due.length }),
+			);
+		}
 	}
 
 	onunload(): void {
@@ -341,6 +365,21 @@ export default class BookmarkerPlugin extends Plugin {
 			callback: () => void suggestFolderMoves(this),
 		});
 		this.addCommand({
+			id: "clean-up-empty-categories",
+			name: t("Clean up empty categories"),
+			callback: async () => {
+				const existing = this.app.workspace.getLeavesOfType(BOOKMARK_VIEW_TYPE)[0];
+				if (!existing) await this.openBoard();
+				const leaf = this.app.workspace.getLeavesOfType(BOOKMARK_VIEW_TYPE)[0];
+				if (leaf?.view instanceof BookmarkView) leaf.view.cleanUpEmptyCategories();
+			},
+		});
+		this.addCommand({
+			id: "export-bookmarks",
+			name: t("Export bookmarks…"),
+			callback: () => new ExportModal(this.app, this).open(),
+		});
+		this.addCommand({
 			id: "import-bookmarks",
 			name: t("Import bookmarks…"),
 			callback: () => new ImportModal(this.app, this).open(),
@@ -380,6 +419,20 @@ export default class BookmarkerPlugin extends Plugin {
 		this.bar?.sync();
 		for (const leaf of this.app.workspace.getLeavesOfType(BOOKMARK_VIEW_TYPE)) {
 			if (leaf.view instanceof BookmarkView) leaf.view.refreshLanguage();
+		}
+	}
+
+	/** Redraw open bookmark boards after the category layout setting changes. */
+	refreshBookmarkBoards(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType(BOOKMARK_VIEW_TYPE)) {
+			if (leaf.view instanceof BookmarkView) leaf.view.refreshCategoryLayout();
+		}
+	}
+
+	/** Redraw open bookmark boards after the item layout setting changes. */
+	refreshBookmarkLayout(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType(BOOKMARK_VIEW_TYPE)) {
+			if (leaf.view instanceof BookmarkView) leaf.view.refreshDisplayMode();
 		}
 	}
 
@@ -432,21 +485,26 @@ export default class BookmarkerPlugin extends Plugin {
 				new Notice(t("Bookmarker: no bookmarks found in Raindrop."));
 				return;
 			}
-			const { imported, skipped, failed } = await importBookmarks(
+			const { imported, moved, skipped, failed } = await importBookmarks(
 				this.app,
 				this.settings,
 				items,
 				(done, total) =>
 					notice.setMessage(t("Importing {done}/{total}…", { done, total })),
+				{ refileFlattened: true },
 			);
 			notice.hide();
 			const tail = failed ? t(", {failed} failed", { failed }) : "";
 			new Notice(
-				t("Raindrop import: {imported} imported, {skipped} skipped{tail}.", {
-					imported,
-					skipped,
-					tail,
-				}),
+				t(
+					"Raindrop import: {imported} imported, {moved} re-filed, {skipped} skipped{tail}.",
+					{
+						imported,
+						moved,
+						skipped,
+						tail,
+					},
+				),
 			);
 		} catch (error) {
 			notice.hide();
@@ -479,6 +537,9 @@ export default class BookmarkerPlugin extends Plugin {
 		// One-time migration: plaintext keys from older versions move into Obsidian's Keychain.
 		const migration = raw ? migrateLegacySecrets(this.app, raw) : { changed: false, moved: 0 };
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, raw ?? {});
+		this.settings.exportFolder = resolveExportFolder(this.settings.exportFolder);
+		this.settings.savedFilters = normalizeSavedFilters(this.settings.savedFilters);
+		this.settings.categoryOrder = normalizeCategoryOrder(this.settings.categoryOrder);
 		hydrateRuntimeSecrets(this.app, this.settings);
 		setLanguage(this.settings.language);
 		if (migration.changed) {

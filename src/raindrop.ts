@@ -32,9 +32,49 @@ export async function testRaindropToken(
 	}
 }
 
+/** One collection entry as needed to resolve its full nested path. */
+export interface RaindropCollectionNode {
+	id: number;
+	title: string;
+	parentId?: number;
+}
+
+/**
+ * Resolve every collection id to its full path by walking parent links
+ * ("Office/Video"). Root collections have no parent and keep their title alone;
+ * orphaned or cyclic parent links fall back safely instead of hanging.
+ */
+export function resolveCollectionPaths(
+	collections: RaindropCollectionNode[],
+): Map<number, string> {
+	const byId = new Map<number, RaindropCollectionNode>();
+	for (const collection of collections) byId.set(collection.id, collection);
+	const resolved = new Map<number, string>();
+	const visiting = new Set<number>();
+
+	const resolve = (id: number): string => {
+		const cached = resolved.get(id);
+		if (cached !== undefined) return cached;
+		const collection = byId.get(id);
+		if (!collection) return "";
+		if (visiting.has(id)) return collection.title;
+		visiting.add(id);
+		const parent =
+			collection.parentId !== undefined ? byId.get(collection.parentId) : undefined;
+		const parentPath = parent ? resolve(parent.id) : "";
+		const path = parentPath ? `${parentPath}/${collection.title}` : collection.title;
+		visiting.delete(id);
+		resolved.set(id, path);
+		return path;
+	};
+
+	for (const collection of collections) resolve(collection.id);
+	return resolved;
+}
+
 /**
  * Fetch every raindrop (across all collections, except Trash) and map it to an
- * import item, including the cover image and the parent collection as a folder.
+ * import item, including the cover image and the parent collection path as a folder.
  */
 export async function fetchRaindropItems(
 	token: string,
@@ -62,9 +102,9 @@ export async function fetchRaindropItems(
 	return items;
 }
 
-/** Map every collection id to its title, for folders (root + nested). */
+/** Map every collection id to its full path (root + nested), for folders. */
 async function fetchCollectionMap(token: string): Promise<Map<number, string>> {
-	const map = new Map<number, string>();
+	const collections = new Map<number, RaindropCollectionNode>();
 	for (const path of ["/collections", "/collections/childrens"]) {
 		const res = await requestUrl({ url: `${API}${path}`, headers: auth(token), throw: false });
 		if (res.status < 200 || res.status >= 300) continue;
@@ -73,10 +113,12 @@ async function fetchCollectionMap(token: string): Promise<Map<number, string>> {
 			if (!isObject(raw)) continue;
 			const id = num(raw._id);
 			const title = str(raw.title);
-			if (id !== undefined && title) map.set(id, title);
+			if (id === undefined || !title) continue;
+			const parentId = isObject(raw.parent) ? num(raw.parent["$id"]) : undefined;
+			collections.set(id, { id, title, parentId });
 		}
 	}
-	return map;
+	return resolveCollectionPaths([...collections.values()]);
 }
 
 function mapRaindrop(raw: unknown, folders: Map<number, string>): ImportItem | null {

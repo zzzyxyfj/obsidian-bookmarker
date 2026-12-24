@@ -1,6 +1,13 @@
 import { Component, debounce, Menu, Notice, setIcon } from "obsidian";
 import type BookmarkerPlugin from "./main";
-import { BookmarkItem, categoryNames, isUnderRoot, loadBookmarks } from "./bookmark-data";
+import {
+	BookmarkItem,
+	buildCategoryTree,
+	CategoryNode,
+	isInCategory,
+	isUnderRoot,
+	loadBookmarks,
+} from "./bookmark-data";
 import { renderCategoryIcon } from "./category-icon";
 import { isSafeRemoteUrl } from "./url-safety";
 import { t } from "./i18n";
@@ -117,7 +124,11 @@ export class BookmarkBar extends Component {
 			.slice(0, this.plugin.settings.bookmarkBarMaxFavorites);
 		for (const item of favorites) this.renderFavorite(el, item);
 
-		const categories = categoryNames(items);
+		const categories = buildCategoryTree(
+			items,
+			[],
+			this.plugin.settings.categoryOrder ?? [],
+		);
 		if (favorites.length && categories.length) {
 			el.createSpan({ cls: "bookmarker-bar-sep" });
 		}
@@ -125,7 +136,7 @@ export class BookmarkBar extends Component {
 			this.renderCategory(
 				el,
 				category,
-				items.filter((item) => item.folder === category),
+				items.filter((item) => isInCategory(item.folder, category.path)),
 			);
 		}
 	}
@@ -165,10 +176,11 @@ export class BookmarkBar extends Component {
 		});
 	}
 
-	private renderCategory(bar: HTMLElement, category: string, items: BookmarkItem[]): void {
-		const label = category || t("Uncategorized");
+	private renderCategory(bar: HTMLElement, node: CategoryNode, items: BookmarkItem[]): void {
+		const category = node.path;
+		const label = node.name || t("Uncategorized");
 		const style = this.plugin.settings.categoryStyles[category] ?? { color: "", icon: "" };
-		const count = items.length;
+		const count = node.totalCount;
 		const button = bar.createEl("button", {
 			cls: "bookmarker-bar-folder",
 			attr: {

@@ -1,5 +1,8 @@
 import { App, Modal, Setting } from "obsidian";
 import { t } from "./i18n";
+import { attachTagSuggestions } from "./tag-suggest-input";
+import { suggestTags } from "./tag-suggest";
+import type { TagStats } from "./tag-suggest";
 
 /**
  * Review window for re-proposed tags: shows the AI suggestion as removable chips
@@ -9,13 +12,22 @@ export class RegenerateTagsModal extends Modal {
 	private readonly title: string;
 	private tags: string[];
 	private readonly onApply: (tags: string[]) => void;
+	private readonly stats: TagStats;
 	private tagsEl!: HTMLElement;
+	private readonly tagSuggestionCleanups: Array<() => void> = [];
 
-	constructor(app: App, title: string, tags: string[], onApply: (tags: string[]) => void) {
+	constructor(
+		app: App,
+		title: string,
+		tags: string[],
+		onApply: (tags: string[]) => void,
+		stats?: TagStats,
+	) {
 		super(app);
 		this.title = title;
 		this.tags = [...tags];
 		this.onApply = onApply;
+		this.stats = stats ?? { all: [], recent: [] };
 	}
 
 	onOpen(): void {
@@ -28,16 +40,28 @@ export class RegenerateTagsModal extends Modal {
 		this.renderTags();
 
 		new Setting(contentEl).setName(t("Add tag")).addText((text) => {
-			text.inputEl.addEventListener("keydown", (e) => {
-				if (e.key !== "Enter") return;
-				e.preventDefault();
-				const tag = text.getValue().replace(/^#/, "").trim();
+			const addTag = (raw: string) => {
+				const tag = raw.replace(/^#/, "").trim();
 				if (tag && !this.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
 					this.tags.push(tag);
 					this.renderTags();
 				}
 				text.setValue("");
+			};
+			text.inputEl.addEventListener("keydown", (e) => {
+				if (e.key !== "Enter") return;
+				e.preventDefault();
+				addTag(text.getValue());
 			});
+			this.tagSuggestionCleanups.push(
+				attachTagSuggestions(text.inputEl, {
+					getSuggestions: (query) => {
+						const { recent, matching } = suggestTags(query, this.stats, this.tags);
+						return { recent, matching: matching.map((entry) => entry.tag) };
+					},
+					onPick: (tag) => addTag(tag),
+				}),
+			);
 		});
 
 		new Setting(contentEl)
@@ -54,6 +78,8 @@ export class RegenerateTagsModal extends Modal {
 	}
 
 	onClose(): void {
+		for (const cleanup of this.tagSuggestionCleanups) cleanup();
+		this.tagSuggestionCleanups.length = 0;
 		this.contentEl.empty();
 	}
 

@@ -4,6 +4,9 @@ import { isSafeRemoteUrl } from "./url-safety";
 import { resolveCover, toWikilink } from "./cover";
 import { ImageSuggestModal, listVaultImages } from "./image-suggest";
 import { t } from "./i18n";
+import { attachTagSuggestions } from "./tag-suggest-input";
+import { suggestTags } from "./tag-suggest";
+import type { TagStats } from "./tag-suggest";
 
 const BOOKMARK_TYPES = ["article", "video", "image", "document", "audio", "link"];
 
@@ -23,6 +26,8 @@ export interface ReviewInput {
 	domainCount?: number;
 	/** Open the board filtered to this domain. */
 	onOpenDomain?: () => void;
+	/** Tag usage/recency stats for the Add tag autocomplete. */
+	tagStats?: TagStats;
 }
 
 /**
@@ -40,6 +45,7 @@ export class ReviewModal extends Modal {
 	private previewEl!: HTMLElement;
 	private coverOptionsEl!: HTMLElement;
 	private newFolder = "";
+	private readonly tagSuggestionCleanups: Array<() => void> = [];
 
 	constructor(
 		app: App,
@@ -145,11 +151,15 @@ export class ReviewModal extends Modal {
 		const tagsSetting = new Setting(contentEl).setName(t("Tags"));
 		this.tagsEl = tagsSetting.controlEl.createDiv({ cls: "bookmarker-tags" });
 		this.renderTags();
+		const tagStats: TagStats = this.input.tagStats ?? {
+			all: this.input.taxonomy.tags.map((tag) => ({ tag, count: 1 })),
+			recent: [],
+		};
 		new Setting(contentEl)
 			.setName(t("Add tag"))
 			.addText((text) => {
-				const commit = () => {
-					const tag = text.getValue().replace(/^#/, "").trim();
+				const addTag = (raw: string) => {
+					const tag = raw.replace(/^#/, "").trim();
 					if (tag && !this.result.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
 						this.result.tags.push(tag);
 						this.renderTags();
@@ -159,9 +169,22 @@ export class ReviewModal extends Modal {
 				text.inputEl.addEventListener("keydown", (e) => {
 					if (e.key === "Enter") {
 						e.preventDefault();
-						commit();
+						addTag(text.getValue());
 					}
 				});
+				this.tagSuggestionCleanups.push(
+					attachTagSuggestions(text.inputEl, {
+						getSuggestions: (query) => {
+							const { recent, matching } = suggestTags(
+								query,
+								tagStats,
+								this.result.tags,
+							);
+							return { recent, matching: matching.map((entry) => entry.tag) };
+						},
+						onPick: (tag) => addTag(tag),
+					}),
+				);
 			});
 
 		// Destination folder: existing subfolders (+ root), optional new folder.
@@ -243,6 +266,8 @@ export class ReviewModal extends Modal {
 	}
 
 	onClose(): void {
+		for (const cleanup of this.tagSuggestionCleanups) cleanup();
+		this.tagSuggestionCleanups.length = 0;
 		this.contentEl.empty();
 		this.settle(null);
 	}

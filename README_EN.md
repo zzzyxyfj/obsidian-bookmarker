@@ -24,12 +24,20 @@ Everything from upstream is preserved; this fork adds:
 - **Graceful fallback**: if an AI classification call fails, the plugin falls back to the offline heuristic with a notice instead of interrupting capture.
 
 - **Local Agent API & MCP**: opt-in localhost HTTP API (loopback only, Keychain-backed token) plus an embedded one-click-installed stdio MCP bridge for OpenCode, Claude Code and other local Agents — batch capture up to 2000 URLs per job with progress, cancellation and reconnect support. See "Local Agent API & MCP" below.
+- **Raindrop-style category management**: switch between **Cards** and a **tree sidebar** (in settings or the toolbar). The tree supports nested categories, drag-and-drop ordering, drag or menu hierarchy moves, category merging, empty-category cleanup, and a full right-click menu (open all bookmarks, create nested collection, select bookmarks, move up/down, move to…, merge into…, rename, change icon/color, layout & sort…, copy link, delete). Raindrop import rebuilds parent/child collections as nested folders and automatically migrates old flat notes on re-import.
+- **List / Headlines views and per-category layout**: in addition to the card grid, choose a list view or a compact headlines view. Each category can override its layout, sort order, and card size (falling back to the global defaults; edit or reset under the category's right-click **Layout & sort…** dialog).
+- **Search syntax, saved filters, and local full-text search**: the search box supports `tag:` / `#tag`, `domain:`, `type:`, `folder:`, `is:favorite` / `is:broken` / `is:hidden` / `is:uncategorized`, `content:`, quoted phrases, and `-` exclusion. Save the current search and filters as a named preset and re-apply them anytime. Full-text search also matches note bodies (`## Notes`, `## Highlights`, custom text) and updates incrementally as notes are created, modified, deleted, or renamed.
+- **Reading and highlights**: right-click **Read article** to open a clean reading window; save selected text or a manual excerpt into the note's `## Highlights` section. Optional frontmatter fields `readingStatus` (unread / reading / done) and `reminderAt` power the reading-status filter, the Due chip, and the startup reminder notice.
+- **Export and backup**: export all, the current filtered view, or selected bookmarks as a full-fidelity JSON backup (preserving frontmatter and body/highlights), Raindrop-compatible CSV, or Netscape HTML into an in-vault export folder; restore JSON backups through the import window.
+- **UX enhancements**: tag inputs show recently used tags and suggestions (review window, regenerate tags, replace tag); the tree sidebar has one-click Expand all / Collapse all.
 
 For the original plugin, please see [istefox/obsidian-bookmarker](https://github.com/istefox/obsidian-bookmarker) (also available in the Obsidian community plugin store).
 
 **Acknowledgements**: thanks again to the upstream author and contributors. Secure storage uses Obsidian's official `SecretStorage` / `SecretComponent` API; the OpenCode and Command Code endpoints and session headers follow their official documentation and the open-source projects [patlux/pi-commandcode-provider](https://github.com/patlux/pi-commandcode-provider) and [thaolaptrinh/commandcode-api-proxy](https://github.com/thaolaptrinh/commandcode-api-proxy).
 
 ## What's new
+
+**2026-12-24 feature update.** This fork adds a full Raindrop-style bookmarking toolkit: Raindrop nested-collection import with automatic migration of old flat notes; card and tree category navigation, plus category drag ordering, hierarchy moves, merging, empty-category cleanup, and a full right-click menu; list / headlines views with per-category layout, sort, and card-size overrides; search syntax (`tag:` / `domain:` / `type:` / `folder:` / `is:` / `content:`, quoted phrases, `-` exclusion) and named saved filters; local full-text search over note bodies / Notes / Highlights with incremental updates; reading mode, highlight excerpts (`## Highlights`), reading status, and due reminders; JSON full backup / Raindrop CSV / Netscape HTML export and JSON backup restore; tag suggestions and recent tags; and tree sidebar Expand all / Collapse all.
 
 **0.1.30.** The favicon-fallback and Wayback Machine snapshot settings now actually run (they existed in the UI before but were never wired up). Several correctness and privacy fixes: hidden bookmarks no longer leak into tag counts or the link picker, deduplicate no longer drops custom frontmatter or body content on merge, related-bookmarks mode now respects the active filters, and a cover's body embed is only ever touched when it is the plugin's own, never an unrelated image elsewhere in the note.
 
@@ -54,19 +62,29 @@ Full history in [CHANGELOG.md](CHANGELOG.md), or on the [releases page](https://
 - **Import.** Pull your whole Raindrop library straight from the Raindrop API, covers and collections included, with a token set in settings. You can also bring in a Pocket, Raindrop, or browser HTML export, or a Raindrop CSV.
 - **Bookmark bar.** An optional horizontal bar pinned above the workspace, in the spirit of a browser's bookmark bar: starred bookmarks as favicon buttons, then a dropdown per category. It shrinks the workspace rather than covering it, so the note you are reading stays visible. Off by default; toggle it from the ribbon icon or a hotkey.
 - **Insert bookmark link.** A command that fuzzy-searches your saved bookmarks and drops a wiki-link to the one you pick at the cursor, in whatever note you're currently editing.
+- **Reading and highlights.** Right-click **Read article** to fetch and display the article in a clean reading window; save selected text or a manual excerpt into the note's `## Highlights` section, and track reading status (unread / reading / done) plus optional reminders with filters, a Due chip, and a startup notice.
+- **Search and filters.** Search metadata and note bodies locally, using `tag:` / `#tag`, `domain:`, `type:`, `folder:`, `is:`, `content:`, quoted phrases, and `-` exclusion; save the current search and filter combination as a named preset.
+- **Export and backup.** Export all, the current filtered view, or selected bookmarks as a JSON full backup, Raindrop-compatible CSV, or browser-bookmark HTML; JSON backups can be restored through the import window with custom frontmatter, notes, and highlights preserved.
 
 Several helpers degrade gracefully and stay out of the way: a favicon fallback service, an optional Wayback Machine snapshot, and the image proxy can each be turned off.
 
 ## Board view
 
-Opening the board lands you on a **Categories** screen first: a tile per subfolder, each showing an icon and a bookmark count, with an always-last "Uncategorized" tile for root-level bookmarks. Click a tile to drill into a card grid scoped to that category, click "▦ All cards" to see everything at once, or type in the search box to jump straight into a global card search. Each category tile has an edit affordance to give it a custom accent color and icon (emoji or a searchable Lucide icon picker).
+Opening the board lands you on a **Categories** screen first: by default in **Cards** mode, with a tile per subfolder showing an icon and a bookmark count, and an always-last "Uncategorized" tile for root-level bookmarks. Click a tile to drill into a card grid scoped to that category, click "▦ All cards" to see everything at once, or type in the search box to jump straight into a global card search. Each category tile has an edit affordance to give it a custom accent color and icon (emoji or a searchable Lucide icon picker).
+
+You can also switch the category navigation to a **tree sidebar** from settings or the toolbar: a collapsible nested tree on the left with drag-and-drop ordering, drag or menu hierarchy moves, category merging, one-click Expand all / Collapse all, and a full category context menu (open all bookmarks, create nested collection, select bookmarks, move up/down, move to…, merge into…, rename, change icon/color, Layout & sort…, copy link, delete). The **Clean up empty categories** command and sidebar action recursively remove empty folders under the bookmark root.
 
 Inside the card grid:
 
-- **Filters**: tag panel (collapsible, frequency- or A–Z-sorted, with its own search box), folder and type dropdowns, a domain chip, and Favorites/Broken/Hidden toggle chips. A scope selector lets you search within the current category or across all bookmarks.
-- **Card size, sort order, and title source** (frontmatter title vs. file name) are controlled from the board toolbar.
-- **Selection**: every card has a checkbox, with Select all/none in the toolbar. A selection feeds the two AI Organize commands, a "Delete broken" bulk action, and a "Hide selected" bulk action; with nothing selected, those commands fall back to whatever the current filters show.
-- **Right-click a card** for: open URL, show related bookmarks (ranked by shared tags, domain, and type), refresh the card (re-fetch the page, re-classify tags and folder, re-pick a cover, then reopen the review window with the update pre-filled), set the cover from a vault image, save the current cover into the vault, remove the cover, move to another category, add a dated note, regenerate tags, hide/unhide, or delete (moves to system trash, recoverable).
+- **Layout and per-category preferences**: the toolbar switches between Cards, List, and Headlines. Changing layout, sort order, or card size inside a specific category stores an override for that category; All bookmarks uses the global defaults. The category context menu's **Layout & sort…** dialog edits or resets those overrides.
+- **Filters**: tag panel (collapsible, frequency- or A–Z-sorted, with its own search box), folder and type dropdowns, a domain chip, Favorites/Broken/Hidden toggle chips, a reading-status dropdown, and a Due chip. A scope selector lets you search within the current category or across all bookmarks.
+- **Search syntax and saved filters**: the search box supports `tag:foo` / `#foo`, `domain:example.com`, `type:article`, `folder:Work/Sub`, `is:favorite` / `is:broken` / `is:hidden` / `is:uncategorized`, `content:"exact phrase"`, quoted phrases, and `-word` exclusion; unknown `key:value` tokens are treated as plain text. A **Saved filters** dropdown next to the search box saves the current query and filters as a named preset, applies it, or deletes it.
+- **Local full-text search**: plain search terms match title, domain, URL, tags, description, and note body (`## Notes`, `## Highlights`, custom text); `content:` matches only the body and `-content:` excludes body matches. The index is built asynchronously with `vault.cachedRead` when the board opens and updates incrementally on file create/modify/delete/rename — no index file, no network.
+- **Card size, sort order, and title source** (frontmatter title vs. file name) are controlled from the board toolbar; list and headlines views share the same search, filters, selection, sorting, and context menu.
+- **Selection**: every card/row has a checkbox, with Select all/none in the toolbar. A selection feeds the two AI Organize commands, a "Delete broken" bulk action, a "Hide selected" bulk action, and "Export selected bookmarks"; with nothing selected, those commands fall back to whatever the current filters show.
+- **Right-click a card** for: read article, open URL, show related bookmarks (ranked by shared tags, domain, and type), refresh the card (re-fetch the page, re-classify tags and folder, re-pick a cover, then reopen the review window with the update pre-filled), set the cover from a vault image, save the current cover into the vault, remove the cover, move to another category, add a dated note, add highlight, mark unread / reading / done, set / clear reminder, regenerate tags, hide/unhide, or delete (moves to system trash, recoverable).
+- **Reading and highlights**: **Read article** fetches and lays out the article in a reading window where you can highlight the selection into `## Highlights`; **Add highlight…** in the card menu accepts manual text. Reading status lives in the optional `readingStatus` frontmatter field; `reminderAt` stores a local date and powers the Due filter plus a startup notice for due, unfinished bookmarks.
+- **Tag suggestions**: tag inputs in the review window, regenerate-tags window, and replace-tag window show recently used tags and matching suggestions, selectable with arrow keys + Enter or a click; already-selected tags are excluded.
 - **Local covers**: a cover can be an image stored in your vault instead of a remote URL. Pick one with "Set cover from vault…", or use "Save cover to vault" to download the current preview into `_bookmarks/_assets/` once and keep it forever — useful for sites like Instagram whose image URLs rotate and break. The reference is stored as a wikilink, so renaming or moving the image never breaks the card. The same picker is available in the review window during capture.
 - **Hidden bookmarks** can be locked behind a password (set in Settings): once locked, revealing hidden cards in a board session asks for the password first.
 - **Tag management**: editing a tag from the tag panel lets you rename it everywhere (case-insensitive merge) or delete it from every bookmark that carries it, vault-wide.
@@ -136,6 +154,26 @@ image: "[[_bookmarks/_assets/The article title.png]]"
 ![[_bookmarks/_assets/The article title.png]]
 ```
 
+Optional reading-related frontmatter fields (older notes without them use defaults and are not rewritten automatically):
+
+```yaml
+readingStatus: unread    # unread | reading | done
+reminderAt: "2026-12-24" # local date YYYY-MM-DD
+```
+
+Notes and highlights are appended to the body:
+
+```markdown
+## Notes
+
+- 2026-12-24: manual note
+
+## Highlights
+
+> [!quote] 2026-12-24
+> Excerpt text
+```
+
 ## Requirements
 
 - Obsidian 1.11.4 or newer, desktop or mobile. (The Keychain secure storage API requires 1.11.4+.)
@@ -167,8 +205,10 @@ Commands available from the command palette:
 - **Bookmark a URL**: opens the capture window, prefilled if your clipboard holds a link.
 - **Open bookmarks board**: also available from the ribbon icon. Opens the Categories view.
 - **Check for broken links**: scans every saved bookmark and flags dead URLs.
-- **Import bookmarks…**: opens the import window for an HTML or CSV file.
-- **Import from Raindrop**: pulls every bookmark from your Raindrop account through the API, with covers and collections. Set the token in settings first.
+- **Clean up empty categories**: recursively scans the bookmark root and removes empty category folders after confirmation.
+- **Export bookmarks…**: opens the export window for all / current filtered / selected bookmarks as a JSON full backup, Raindrop-compatible CSV, or browser-bookmark HTML.
+- **Import bookmarks…**: opens the import window for Pocket / Raindrop / browser HTML, Raindrop CSV, or a JSON full backup exported by this plugin.
+- **Import from Raindrop**: pulls every bookmark from your Raindrop account through the API, with covers and nested collections. Set the token in settings first.
 - **Insert bookmark link**: fuzzy-search your saved bookmarks and insert a wiki-link to the one you pick at the cursor.
 
 ### Importing from Raindrop
@@ -177,7 +217,7 @@ Commands available from the command palette:
 2. In Obsidian, go to **Settings → Bookmarker → Import**, paste the token into **Raindrop API token** (stored in Obsidian's Keychain), and click **Test** to confirm it works.
 3. Open the command palette (Cmd/Ctrl+P) and run **Import from Raindrop**.
 
-That's it, no need to open the board first. The import pulls every bookmark from your Raindrop account, covers and collections included, and writes them as notes under your root folder.
+That's it, no need to open the board first. The import pulls every bookmark from your Raindrop account, covers and collections included, and writes them as notes under your root folder. Nested collections become nested category paths (e.g. `Work/Video`), and re-importing automatically migrates flat notes created by older versions into the nested folders.
 
 ### Organize
 
@@ -322,9 +362,9 @@ node agent/dist/cli.mjs job <jobId> --wait-ms 25000
 
 ## Settings
 
-The settings tab covers the interface language (English / 简体中文); the AI provider (Claude / OpenAI-compatible / heuristic, base URL, API key from Obsidian's Keychain, model picker, connection test, provider quick-fill presets); the vault layout (root folder, review before saving); the bookmark bar (show it, how many starred bookmarks it holds); preview behavior (image proxy, screenshot fallback); the free service layers (favicon, Wayback); classification behavior (allow new tags, allow new folders, duplicate and same-domain warnings, max tags, excerpt length); the Organize commands (batch cap, broken-link folder, default broken-link remediation); a Raindrop API token for the Raindrop import; and a password for the board's Hidden-cards lock. The AI provider and the Raindrop token each have a Test button to check they work.
+The settings tab covers the interface language (English / 简体中文); the AI provider (Claude / OpenAI-compatible / heuristic, base URL, API key from Obsidian's Keychain, model picker, connection test, provider quick-fill presets); the vault layout (root folder, export folder, review before saving); the bookmark bar (show it, how many starred bookmarks it holds); preview behavior (image proxy, screenshot fallback); the free service layers (favicon, Wayback); classification behavior (allow new tags, allow new folders, duplicate and same-domain warnings, max tags, excerpt length); the Organize commands (batch cap, broken-link folder, default broken-link remediation); a Raindrop API token for the Raindrop import; and a password for the board's Hidden-cards lock. The AI provider and the Raindrop token each have a Test button to check they work.
 
-Card size, sort order, title source, and per-category color/icon styling live on the board toolbar itself rather than in this tab, since they're board-viewing preferences rather than plugin configuration.
+Card size, sort order, title source, per-category layout/sort overrides, the category navigation mode (cards / tree sidebar), and per-category color/icon styling live on the board toolbar or category context menu rather than in this tab, since they're board-viewing preferences rather than plugin configuration. Saved filter presets and per-category layout overrides persist with `saveSettings()`.
 
 ## Privacy
 
@@ -334,6 +374,7 @@ Card size, sort order, title source, and per-category color/icon styling live on
 - The image proxy (wsrv.nl) and the screenshot fallback (Microlink) see the image and page URLs you save. Both are optional and can be turned off in settings.
 - The Hidden-cards password is a soft lock stored as a hash, meant to keep bookmarks out of casual view on the board. It is not encryption: hidden notes remain readable as plain Markdown files on disk.
 - The Agent API is off by default; when enabled it binds `127.0.0.1` only and its token lives in Obsidian's Keychain (not `data.json`), but it is written into your MCP config/env. An Agent holding that token can read, create, edit and delete bookmarks; never commit the MCP config, and regenerate the token in settings if it leaks.
+- The full-text search index lives in memory only. It is built locally with Obsidian's `vault.cachedRead` when the board opens, never written to disk, and never sent to any network service or AI; closing the board or reloading the plugin releases and rebuilds it. Reading mode fetches article text through Obsidian's `requestUrl`, like normal capture.
 
 ## How it is built
 
@@ -351,7 +392,7 @@ npm run test:agent      # MCP bridge tests (builds dist/mcp.mjs + runs node:test
 
 Type-check on its own: `npx tsc -noEmit -skipLibCheck`.
 
-Unit tests live in `test/` (i18n coverage, classifier request/parsing, Keychain migration, Agent API validation/jobs/handler/duplicate index/real HTTP server) and `agent/test/` (submit splitting, client errors, MCP stdio smoke). On Windows the root `npm test` script uses POSIX-style environment variable syntax, so run it from Git Bash or compile with `npx tsc -p tsconfig.test.json` and run `node --test` with `NODE_PATH=test/stubs`.
+Unit tests live in `test/` (i18n coverage, classifier request/parsing, Keychain migration, search syntax and full-text indexing, reading/highlights, export/restore, category tree and preferences, tag suggestions, list/headlines display modes, Agent API validation/jobs/handler/duplicate index/real HTTP server) and `agent/test/` (submit splitting, client errors, MCP stdio smoke). On Windows the root `npm test` script uses POSIX-style environment variable syntax, so run it from Git Bash or compile with `npx tsc -p tsconfig.test.json` and run `node --test` with `NODE_PATH=test/stubs`.
 
 ## License
 

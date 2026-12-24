@@ -5,6 +5,8 @@ import { ReviewModal } from "./review-modal";
 import { findDuplicate } from "./duplicates";
 import { BookmarkDraft } from "./types";
 import { t } from "./i18n";
+import { loadBookmarks } from "./bookmark-data";
+import { collectTagStats } from "./tag-suggest";
 import {
 	commitCaptureDraft,
 	prepareCapture,
@@ -91,6 +93,7 @@ function reviewDraft(
 				domain: prepared.draft.domain,
 				domainCount,
 				onOpenDomain: () => void plugin.openBoard({ domain: prepared.draft.domain }),
+				tagStats: collectTagStats(loadBookmarks(plugin.app, plugin.settings)),
 			},
 			resolve,
 		).open();

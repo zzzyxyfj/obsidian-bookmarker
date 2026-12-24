@@ -1,9 +1,14 @@
 import { App, ButtonComponent, Modal, Setting } from "obsidian";
 import { t } from "./i18n";
+import { attachTagSuggestions } from "./tag-suggest-input";
+import { suggestTags } from "./tag-suggest";
+import type { TagStats } from "./tag-suggest";
 
 interface ManageTagOptions {
 	tag: string;
 	usage: number;
+	/** Tag usage/recency stats for the replacement input autocomplete. */
+	suggestions?: TagStats;
 	onReplace: (replacement: string) => void | Promise<void>;
 	onDelete: () => void | Promise<void>;
 }
@@ -17,6 +22,7 @@ export class ManageTagModal extends Modal {
 	private readonly opts: ManageTagOptions;
 	private replacement = "";
 	private replaceButton: ButtonComponent | null = null;
+	private readonly tagSuggestionCleanups: Array<() => void> = [];
 
 	constructor(app: App, opts: ManageTagOptions) {
 		super(app);
@@ -45,6 +51,20 @@ export class ManageTagModal extends Modal {
 					this.doReplace();
 				}
 			});
+			const stats = this.opts.suggestions ?? { all: [], recent: [] };
+			this.tagSuggestionCleanups.push(
+				attachTagSuggestions(text.inputEl, {
+					getSuggestions: (query) => {
+						const { recent, matching } = suggestTags(query, stats, [this.opts.tag]);
+						return { recent, matching: matching.map((entry) => entry.tag) };
+					},
+					onPick: (tag) => {
+						this.replacement = tag;
+						text.setValue(tag);
+						this.replaceButton?.setDisabled(this.replacement.length === 0);
+					},
+				}),
+			);
 		});
 
 		new Setting(contentEl)
@@ -62,6 +82,8 @@ export class ManageTagModal extends Modal {
 	}
 
 	onClose(): void {
+		for (const cleanup of this.tagSuggestionCleanups) cleanup();
+		this.tagSuggestionCleanups.length = 0;
 		this.contentEl.empty();
 	}
 

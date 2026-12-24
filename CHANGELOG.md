@@ -6,6 +6,14 @@ All notable changes to Bookmarker are documented here. Versions follow the plugi
 ## Unreleased (after 0.3.0)
 
 ### Added
+- **Raindrop nested collections & migration**: Raindrop import builds nested folder paths from `parent.$id`; re-import moves old flat notes into the matching nested categories.
+- **Category management**: card / tree sidebar navigation (`categoryViewMode`), drag-and-drop ordering (`categoryOrder`), hierarchy moves, category merge, empty-category cleanup command, and a full category context menu.
+- **List / Headlines views**: `displayMode` adds `list` and `headlines` alongside the card grid; per-category layout, sort, and card-size overrides (`categoryPreferences`, `Layout & sort…` dialog) inherit global defaults.
+- **Search syntax & saved filters**: `tag:` / `#tag`, `domain:`, `type:`, `folder:`, `is:`, quoted phrases, `-` exclusion, plus named `savedFilters` presets.
+- **Local full-text search**: `src/fulltext.ts` indexes note bodies (Notes / Highlights / custom text) in memory with incremental vault updates; adds `content:` / `-content:` operators.
+- **Reading & highlights**: reading window (`ReaderModal`), `## Highlights` excerpts (`appendHighlight`), optional `readingStatus` / `reminderAt` frontmatter, status filter, Due chip, and startup due-reminder notice.
+- **Export & backup**: JSON full backup, Raindrop-compatible CSV, and Netscape HTML export for all / filtered / selected bookmarks into `exportFolder`; JSON backup restore through the import window.
+- **UX enhancements**: tag suggestions and recent tags (`src/tag-suggest.ts`, `src/tag-suggest-input.ts`) wired into tag inputs; tree sidebar Expand all / Collapse all.
 - **One-click MCP client registration**: Settings → Agent API → Connect a local Agent detects locally installed OpenCode / Claude Code CLIs and writes Bookmarker into their global MCP config via `opencode mcp add` / `claude mcp add` (no manual config copying). Token rotation/port change can be refreshed with the Update button.
 - Manual setup (portable stdio descriptor, `mcpServers`, OpenCode V2, Claude Code command) is moved into a collapsed "Manual setup / other clients" section with a clear warning that config must not be pasted into an Agent chat.
 - `src/api/client-setup.ts` desktop-only helper (+ tests). README zh/en rewritten with per-step one-click flow and per-client config table (Claude Code/Desktop, Cursor/Cline/Windsurf, OpenCode, VS Code, Codex).

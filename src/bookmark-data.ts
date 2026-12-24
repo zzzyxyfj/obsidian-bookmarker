@@ -1,7 +1,9 @@
 import { App, normalizePath, TFile } from "obsidian";
 import type { BookmarkerSettings } from "./settings";
+import { sortCategoryTreeByOrder } from "./category-ops";
 import { coverValue } from "./cover";
 import { normalizeTags } from "./tags";
+import { type ReadingStatus, normalizeReadingStatus } from "./reading";
 
 /**
  * One bookmark note, as read from frontmatter. Shared by the board (`bookmark-view`)
@@ -26,6 +28,10 @@ export interface BookmarkItem {
 	broken: boolean;
 	hidden: boolean;
 	description: string;
+	readingStatus: ReadingStatus;
+	reminderAt: string;
+	/** Lowercased searchable note body text, filled asynchronously by BookmarkView. */
+	bodyText?: string;
 }
 
 /** True when a path is the root folder or sits under it. */
@@ -60,19 +66,123 @@ export function loadBookmarks(app: App, settings: BookmarkerSettings): BookmarkI
 			broken: fm.broken === true,
 			hidden: fm.hidden === true,
 			description: asString(fm.description),
+			readingStatus: normalizeReadingStatus(fm.readingStatus),
+			reminderAt: asString(fm.reminderAt),
 		});
 	}
 	items.sort((a, b) => b.created.localeCompare(a.created));
 	return items;
 }
 
+/** One node of the nested category tree built from bookmark folders. */
+export interface CategoryNode {
+	/** Folder path relative to the bookmark root; "" = Uncategorized. */
+	path: string;
+	/** Display label for this level (last path segment; "" = Uncategorized). */
+	name: string;
+	children: CategoryNode[];
+	/** Bookmarks filed directly in this folder. */
+	directCount: number;
+	/** Bookmarks in this folder and all of its descendants. */
+	totalCount: number;
+}
+
+/** True when `folder` is `category` itself or sits inside a nested subfolder of it. */
+export function isInCategory(folder: string, category: string): boolean {
+	if (category === "") return folder === "";
+	return folder === category || folder.startsWith(`${category}/`);
+}
+
 /**
- * Category folders present in a set of bookmarks, named ones alphabetically and
- * Uncategorized ("") always last — the ordering the board's landing tiles use.
+ * Build the category tree from bookmark folder paths. Each path prefix becomes
+ * a parent node (e.g. "Office/Video" lives under "Office"), so categories can be
+ * browsed hierarchically instead of as one flat list. Root-level bookmarks form
+ * the trailing Uncategorized ("") node.
  */
-export function categoryNames(items: BookmarkItem[]): string[] {
-	const names = new Set(items.map((item) => item.folder));
-	return [...names].sort((a, b) => Number(a === "") - Number(b === "") || a.localeCompare(b));
+export function buildCategoryTree(
+	items: BookmarkItem[],
+	extraFolders: string[] = [],
+	order: string[] = [],
+): CategoryNode[] {
+	const nodes = new Map<string, CategoryNode>();
+	const ensure = (path: string, name: string): CategoryNode => {
+		let node = nodes.get(path);
+		if (!node) {
+			node = { path, name, children: [], directCount: 0, totalCount: 0 };
+			nodes.set(path, node);
+		}
+		return node;
+	};
+
+	for (const item of items) {
+		const segments = item.folder.split("/").filter(Boolean);
+		if (segments.length === 0) {
+			const root = ensure("", "");
+			root.directCount++;
+			root.totalCount++;
+			continue;
+		}
+		let prefix = "";
+		let node: CategoryNode | null = null;
+		for (const segment of segments) {
+			prefix = prefix ? `${prefix}/${segment}` : segment;
+			node = ensure(prefix, segment);
+			node.totalCount++;
+		}
+		if (node) node.directCount++;
+	}
+
+	// Keep empty user-created categories (e.g. "Create nested collection") visible
+	// in the tree with zero counts until a bookmark is filed into them.
+	for (const folder of extraFolders) {
+		const segments = folder.split("/").filter(Boolean);
+		let prefix = "";
+		for (const segment of segments) {
+			prefix = prefix ? `${prefix}/${segment}` : segment;
+			ensure(prefix, segment);
+		}
+	}
+
+	const roots: CategoryNode[] = [];
+	for (const node of nodes.values()) {
+		if (!node.path) continue;
+		const slash = node.path.lastIndexOf("/");
+		const parent = slash === -1 ? undefined : nodes.get(node.path.slice(0, slash));
+		if (parent) parent.children.push(node);
+		else roots.push(node);
+	}
+	sortCategoryTreeByOrder(roots, order);
+	const uncategorized = nodes.get("");
+	if (uncategorized) roots.push(uncategorized);
+	return roots;
+}
+
+/** Find a node by its full folder path in a tree from `buildCategoryTree`. */
+export function findCategoryNode(tree: CategoryNode[], path: string): CategoryNode | null {
+	for (const node of tree) {
+		if (node.path === path) return node;
+		if (
+			node.path &&
+			path.startsWith(`${node.path}/`)
+		) {
+			const nested = findCategoryNode(node.children, path);
+			if (nested) return nested;
+		}
+	}
+	return null;
+}
+
+/** Return the paths of every tree node that has children (for Expand all). */
+export function collectExpandableCategoryPaths(tree: CategoryNode[]): string[] {
+	const out: string[] = [];
+	const walk = (nodes: CategoryNode[]): void => {
+		for (const node of nodes) {
+			if (node.path !== "" && node.children.length > 0) out.push(node.path);
+			walk(node.children);
+		}
+	};
+	walk(tree);
+	return out;
 }
 
 export function asString(value: unknown): string {

@@ -25,6 +25,7 @@ const zh: Record<string, string> = {
 	"Bulk re-tag selected bookmarks": "批量重新标记所选书签",
 	"Suggest folder moves for selected bookmarks": "为所选书签建议移动文件夹",
 	"Import bookmarks…": "导入书签…",
+	"Export bookmarks…": "导出书签…",
 	"Import from Raindrop": "从 Raindrop 导入",
 	"Insert bookmark link": "插入书签链接",
 
@@ -92,6 +93,8 @@ const zh: Record<string, string> = {
 	"Importing {done}/{total}…": "正在导入 {done}/{total}…",
 	"Raindrop import: {imported} imported, {skipped} skipped{tail}.":
 		"Raindrop 导入：已导入 {imported} 个，跳过 {skipped} 个{tail}。",
+	"Raindrop import: {imported} imported, {moved} re-filed, {skipped} skipped{tail}.":
+		"Raindrop 导入：已导入 {imported} 个，重新归档 {moved} 个，跳过 {skipped} 个{tail}。",
 	", {failed} failed": "，{failed} 个失败",
 	"Raindrop import failed: {message}": "Raindrop 导入失败：{message}",
 
@@ -148,6 +151,8 @@ const zh: Record<string, string> = {
 	"Root folder": "根文件夹",
 	"Bookmarks are written under this folder; categories are subfolders.":
 		"书签保存在此文件夹下，分类即其子文件夹。",
+	"Export folder": "导出文件夹",
+	"Exports are written to this folder inside the vault.": "导出文件写入仓库中的此文件夹。",
 	"Always review before saving": "保存前总是先确认",
 	"Open a review window (edit title, tags, and destination folder) before writing the note. Turn off for a silent one-click save with the proposed values.":
 		"写入笔记前打开确认窗口（可编辑标题、标签和目标文件夹）。关闭后会直接按推荐值一键保存。",
@@ -235,15 +240,84 @@ const zh: Record<string, string> = {
 
 	// --- bookmark-view.ts ---------------------------------------------------
 	"Categories": "分类",
+	"Subcategories": "子分类",
+	"Category navigation": "分类导航",
+	"Choose the category card landing or a Raindrop-style nested tree sidebar.":
+		"选择分类卡片首页，或 Raindrop 风格的嵌套树形侧栏。",
+	"Category cards": "分类卡片",
+	"Tree sidebar": "树形侧栏",
 	"▦ All cards": "▦ 全部卡片",
 	"Search all bookmarks…": "搜索全部书签…",
 	"No categories.": "没有分类。",
 	"Edit category color and icon": "编辑分类颜色和图标",
+	"More actions": "更多操作",
+	"Open all bookmarks": "打开所有书签",
+	"No bookmarks to open.": "没有可打开的书签。",
+	"Opened {count} bookmarks.": "已打开 {count} 个书签。",
+	"Opened {count} bookmarks (first 40 of {total}).":
+		"已打开 {count} 个书签（前 40 个，共 {total} 个）。",
+	"Create nested collection": "创建嵌套的集合",
+	"Move up": "上移",
+	"Move down": "下移",
+	"Move to…": "移动到…",
+	"Merge into…": "合并到…",
+	"Clean up empty categories": "清理空分类",
+	"Top level": "顶层",
+	"Choose destination category…": "选择目标分类…",
+	"Merge category": "合并分类",
+	"Merge \"{source}\" into \"{target}\"? {count} bookmark(s) will be moved, and the source category and its subcategories will be removed.":
+		"将“{source}”合并到“{target}”？将移动 {count} 个书签，并删除源分类及其子分类。",
+	"Merged {count} bookmark(s) into {target}.":
+		"已将 {count} 个书签合并到“{target}”。",
+	"Merge failed: {msg}": "合并失败：{msg}",
+	"Source category is not empty: {path}": "源分类尚未清空：{path}",
+	"Move category failed: {msg}": "移动分类失败：{msg}",
+	"No empty categories to clean up.": "没有可清理的空分类。",
+	"Clean up {count} empty category(ies)?": "清理 {count} 个空分类？",
+	"This removes empty folders under the bookmark root. Bookmarks are not affected.\n\n{list}":
+		"这会删除书签根目录下的空文件夹，不会影响任何书签。\n\n{list}",
+	// Static i18n coverage checks read raw source text and do not decode \n escapes.
+	"This removes empty folders under the bookmark root. Bookmarks are not affected.\\n\\n{list}":
+		"这会删除书签根目录下的空文件夹，不会影响任何书签。\\n\\n{list}",
+	"Removed {count} empty categories.": "已清理 {count} 个空分类。",
+	"Cleanup failed: {msg}": "清理失败：{msg}",
+	"{count} removal failed.": "{count} 个空分类清理失败。",
+	"{count} removals failed.": "{count} 个空分类清理失败。",
+	"Select bookmarks": "选择书签",
+	"Rename": "重命名",
+	"Rename category": "重命名分类",
+	"Change icon / color": "更改图标 / 颜色",
+	"Copy links": "复制链接",
+	"Delete category": "删除分类",
+	"New category name…": "新分类名称…",
+	"Category name…": "分类名称…",
+	"Enter a category name.": "请输入分类名称。",
+	"A category named \"{name}\" already exists.": "名为“{name}”的分类已存在。",
+	"Create failed: {msg}": "创建失败：{msg}",
+	"Enter a single folder name.": "请输入单个文件夹名称。",
+	"Folder not found: {path}": "未找到文件夹：{path}",
+	"Folder already exists: {path}": "文件夹已存在：{path}",
+	"Rename failed: {msg}": "重命名失败：{msg}",
+	"Delete category \"{name}\" and its {count} bookmark(s)? They will be moved to the trash.":
+		"删除分类“{name}”及其 {count} 个书签？它们会被移到废纸篓。",
+	"Delete failed: {msg}": "删除失败：{msg}",
+	"No bookmarks to copy.": "没有可复制的书签。",
+	"Copied {count} links.": "已复制 {count} 个链接。",
+	"Could not copy links.": "无法复制链接。",
 	"← Categories": "← 分类",
 	"In \"{label}\"": "“{label}”内",
 	"All bookmarks": "全部书签",
 	"Related to {title} ✕": "与“{title}”相关 ✕",
 	"Search bookmarks…": "搜索书签…",
+	'Search syntax: tag:foo domain:example.com type:article folder:Work/Sub content:"exact phrase" is:favorite -word':
+		'搜索语法：tag:标签 domain:example.com type:article folder:办公/视频处理 content:"精确短语" is:favorite -排除词',
+	"Saved filters": "已保存的筛选",
+	"Saved filters…": "已保存的筛选…",
+	"Save current filter": "保存当前筛选",
+	"Save current filter…": "保存当前筛选…",
+	"Filter name": "筛选名称",
+	"Delete saved filter": "删除已保存的筛选",
+	"Saved filter deleted.": "已删除保存的筛选。",
 	"All folders": "全部文件夹",
 	"All types": "全部类型",
 	"★ Favorites": "★ 收藏",
@@ -258,6 +332,12 @@ const zh: Record<string, string> = {
 	"Small cards": "小卡片",
 	"Medium cards": "中卡片",
 	"Large cards": "大卡片",
+	"Bookmark layout": "书签布局",
+	"How bookmarks are displayed: cards, list, or compact headlines.":
+		"书签的显示方式：卡片、列表或紧凑标题列表。",
+	"Cards": "卡片",
+	"List": "列表",
+	"Headlines": "标题列表",
 	"Added": "添加时间",
 	"Modified": "修改时间",
 	"Title: file name": "标题：文件名",
@@ -293,6 +373,23 @@ const zh: Record<string, string> = {
 	"Fetching tags…": "正在获取标签…",
 	"Failed to update tags: {msg}": "更新标签失败：{msg}",
 	"Regenerate tags failed: {msg}": "重新生成标签失败：{msg}",
+	"A → Z": "A → Z",
+	"Z → A": "Z → A",
+
+	// --- UX enhancements (category layout, tag suggest, tree actions) --------
+	"Layout & sort": "布局与排序",
+	"Layout & sort…": "布局与排序…",
+	"Layout & sort — {category}": "布局与排序 — {category}",
+	"Override the global defaults for this category.": "覆盖此分类的全局默认设置。",
+	"Use global default": "使用全局默认",
+	"Layout": "布局",
+	"Sort": "排序",
+	"Card size": "卡片尺寸",
+	"Reset to global": "恢复全局默认",
+	"Recent tags": "最近使用",
+	"Suggestions": "建议",
+	"Expand all": "展开全部",
+	"Collapse all": "折叠全部",
 
 	// --- review-modal.ts ----------------------------------------------------
 	"Review bookmark": "确认书签",
@@ -361,7 +458,31 @@ const zh: Record<string, string> = {
 	"No bookmarks found in that file.": "该文件中没有找到书签。",
 	"Imported {imported}, skipped {skipped} duplicate(s){tail}.":
 		"已导入 {imported} 个，跳过 {skipped} 个重复项{tail}。",
+	"A Bookmarker JSON backup restores full notes including highlights and custom frontmatter.":
+		"Bookmarker JSON 备份可完整恢复笔记，包括摘录和自定义 frontmatter。",
+	"Restored {restored}, skipped {skipped} duplicate(s){tail}.":
+		"已恢复 {restored} 个，跳过 {skipped} 个重复项{tail}。",
 	"Import failed: {message}": "导入失败：{message}",
+	"Invalid backup file.": "无效的备份文件。",
+	"Unsupported backup version: {version}": "不支持的备份版本：{version}",
+	"Could not read bookmark: {path}": "无法读取书签：{path}",
+
+	// --- export-modal.ts ----------------------------------------------------
+	"Export bookmarks": "导出书签",
+	"Exports are written inside your vault as a new file; existing files are never overwritten.":
+		"导出文件会作为新文件写入你的仓库；不会覆盖已有文件。",
+	"Export format": "导出格式",
+	"JSON backup (full fidelity)": "JSON 完整备份",
+	"CSV (Raindrop-compatible)": "CSV（Raindrop 兼容）",
+	"HTML (browser bookmarks)": "HTML（浏览器书签）",
+	"Export scope": "导出范围",
+	"Current filtered view": "当前筛选结果",
+	"Selected bookmarks ({count})": "已选书签（{count}）",
+	"Export": "导出",
+	"Exporting…": "正在导出…",
+	"Exported {count} bookmarks to {path}.": "已导出 {count} 个书签到 {path}。",
+	"Export failed: {message}": "导出失败：{message}",
+	"No bookmarks to export.": "没有可导出的书签。",
 
 	// --- password-modal.ts --------------------------------------------------
 	"Hidden cards locked": "隐藏卡片已锁定",
@@ -597,6 +718,34 @@ const zh: Record<string, string> = {
 		"此构建未内嵌桥接脚本，请使用下方的手动配置。",
 	"Install/update the bridge script first; then the add buttons become usable.":
 		"请先安装/更新桥接脚本，然后添加按钮才可用。",
+
+	// --- Reading & highlights ------------------------------------------------
+	"Read article": "阅读文章",
+	"Add highlight": "添加摘录",
+	"Add highlight…": "添加摘录…",
+	"Highlight selection": "摘录选中内容",
+	"Open original": "打开原文",
+	"Close": "关闭",
+	"Loading article…": "正在加载文章…",
+	"Could not load article text.": "无法加载文章正文。",
+	"Highlight saved.": "摘录已保存。",
+	"Save highlight failed: {msg}": "保存摘录失败：{msg}",
+	"All statuses": "全部状态",
+	"Unread": "未读",
+	"Reading": "在读",
+	"Done": "已读",
+	"Mark unread": "标记未读",
+	"Mark reading": "标记在读",
+	"Mark done": "标记已读",
+	"Set reminder": "设置提醒",
+	"Set reminder…": "设置提醒…",
+	"Clear reminder": "清除提醒",
+	"Enter a valid date (YYYY-MM-DD).": "请输入有效日期（YYYY-MM-DD）。",
+	"Due": "到期",
+	"Bookmarker: {count} bookmark reminder(s) are due.":
+		"Bookmarker：有 {count} 个书签提醒到期。",
+	"Failed to update reading status: {msg}": "更新阅读状态失败：{msg}",
+	"Failed to update reminder: {msg}": "更新提醒失败：{msg}",
 };
 
 let currentLanguage: Language = "en";

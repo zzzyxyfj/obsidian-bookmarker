@@ -12,6 +12,8 @@ import { assetsFolder, coverValue, parseWikilink } from "./cover";
 import { rewriteCoverBody } from "./save-cover";
 import { BookmarkDraft } from "./types";
 import { t } from "./i18n";
+import { loadBookmarks } from "./bookmark-data";
+import { collectTagStats } from "./tag-suggest";
 
 /**
  * Re-run the capture pipeline on an existing bookmark: check whether the URL is
@@ -105,6 +107,7 @@ export async function refreshBookmarkCard(plugin: BookmarkerPlugin, file: TFile)
 				allowNewFolders: settings.allowNewFolders,
 				imageCandidates: candidates,
 				assetsFolder: assetsFolder(settings.rootFolder),
+				tagStats: collectTagStats(loadBookmarks(app, settings)),
 			},
 			(result) => {
 				if (result) void applyRefresh(plugin, file, result);

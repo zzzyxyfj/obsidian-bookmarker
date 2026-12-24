@@ -6,6 +6,7 @@ import {
 	PluginSettingTab,
 	SecretComponent,
 	Setting,
+	normalizePath,
 } from "obsidian";
 import type BookmarkerPlugin from "./main";
 import {
@@ -26,6 +27,29 @@ import { ModelSuggestModal } from "./model-suggest";
 import { testRaindropToken } from "./raindrop";
 import { hashPassword, SetPasswordModal } from "./password-modal";
 import { setLanguage, t } from "./i18n";
+import { sanitizeFolderPath } from "./note-writer";
+
+export interface SavedFilter {
+	id: string;
+	name: string;
+	search: string;
+	folderFilter: string;
+	tagFilter: string;
+	domainFilter: string;
+	typeFilter: string;
+	favoritesOnly: boolean;
+	brokenOnly: boolean;
+	showHidden: boolean;
+}
+
+export interface CategoryLayoutPreference {
+	/** Override the global display mode; unset inherits settings.displayMode. */
+	displayMode?: "cards" | "list" | "headlines";
+	/** Override the global sort mode; unset inherits settings.sortMode. */
+	sortMode?: "added" | "modified" | "az" | "za";
+	/** Override the global card size; unset inherits settings.cardSize. */
+	cardSize?: "small" | "medium" | "large";
+}
 
 export interface BookmarkerSettings {
 	/** Interface language: "en" (English) or "zh" (Simplified Chinese). */
@@ -57,6 +81,8 @@ export interface BookmarkerSettings {
 	/** Claude model ID (used when classifierMode is "claude"). */
 	model: string;
 	rootFolder: string;
+	/** Vault-relative folder where exports are written (default "Bookmarker Exports"). */
+	exportFolder: string;
 	alwaysReview: boolean;
 	useImageProxy: boolean;
 	enableScreenshotFallback: boolean;
@@ -72,14 +98,24 @@ export interface BookmarkerSettings {
 	brokenFolderName: string;
 	brokenDefaultRemediation: "wayback" | "move" | "mark";
 	cardSize: "small" | "medium" | "large";
+	/** How bookmark items are displayed in the board: cards, list, or compact headlines. */
+	displayMode: "cards" | "list" | "headlines";
 	/** Card ordering: by added date, modified date, or title ascending/descending. */
 	sortMode: "added" | "modified" | "az" | "za";
 	/** Show the file name (basename) as the card title instead of the frontmatter title. */
 	useFileNameAsTitle: boolean;
 	/** Per-category color + icon for the category landing tiles, keyed by folder name ("" = Uncategorized). */
 	categoryStyles: Record<string, { color: string; icon: string }>;
+	/** Per-category layout overrides keyed by folder path relative to root ("" = Uncategorized). */
+	categoryPreferences: Record<string, CategoryLayoutPreference>;
+	/** How the board navigates categories: card landing + drill-down, or Raindrop-style tree sidebar. */
+	categoryViewMode: "cards" | "tree";
 	/** Show the browser-style bookmark bar above the workspace. Off = the bar is not in the DOM. */
 	showBookmarkBar: boolean;
+	/** Empty category folders created from the board so they stay visible in the tree. */
+	createdCategories: string[];
+	/** Manual sibling order for categories, keyed by full category path. */
+	categoryOrder: string[];
 	/** How many starred bookmarks the bar shows before it stops, ahead of the category buttons. */
 	bookmarkBarMaxFavorites: number;
 	/** SHA-256 hex of the soft-lock password for the Hidden toggle ("" / null = no lock). Not encryption. */
@@ -94,6 +130,8 @@ export interface BookmarkerSettings {
 	agentApiPort: number;
 	/** Whether API captures may target loopback/private-network URLs (aligned with manual capture). */
 	agentApiAllowPrivateTargets: boolean;
+	/** Named search + filter presets shown in the board toolbar dropdown. */
+	savedFilters: SavedFilter[];
 }
 
 export const DEFAULT_SETTINGS: BookmarkerSettings = {
@@ -110,6 +148,7 @@ export const DEFAULT_SETTINGS: BookmarkerSettings = {
 	openaiModel: "",
 	model: "claude-haiku-4-5",
 	rootFolder: "_bookmarks",
+	exportFolder: "Bookmarker Exports",
 	alwaysReview: true,
 	useImageProxy: true,
 	enableScreenshotFallback: true,
@@ -125,17 +164,28 @@ export const DEFAULT_SETTINGS: BookmarkerSettings = {
 	brokenFolderName: "_broken",
 	brokenDefaultRemediation: "mark",
 	cardSize: "medium",
+	displayMode: "cards",
 	sortMode: "added",
 	useFileNameAsTitle: false,
 	categoryStyles: {},
+	categoryPreferences: {},
+	categoryViewMode: "cards",
 	showBookmarkBar: false,
+	createdCategories: [],
+	categoryOrder: [],
 	bookmarkBarMaxFavorites: 12,
 	hiddenLockHash: null,
 	downloadedAssets: [],
 	agentApiEnabled: false,
 	agentApiPort: 27125,
 	agentApiAllowPrivateTargets: true,
+	savedFilters: [],
 };
+
+/** Coerce a stored display mode to a supported layout, falling back to cards. */
+export function normalizeDisplayMode(value: unknown): "cards" | "list" | "headlines" {
+	return value === "list" || value === "headlines" ? value : "cards";
+}
 
 export class BookmarkerSettingTab extends PluginSettingTab {
 	private readonly plugin: BookmarkerPlugin;
@@ -211,6 +261,56 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						this.plugin.settings.rootFolder = value.trim() || "_bookmarks";
 						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName(t("Export folder"))
+			.setDesc(t("Exports are written to this folder inside the vault."))
+			.addText((text) =>
+				text
+					.setValue(this.plugin.settings.exportFolder)
+					.onChange(async (value) => {
+						this.plugin.settings.exportFolder =
+							normalizePath(sanitizeFolderPath(value.trim())) || "Bookmarker Exports";
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName(t("Category navigation"))
+			.setDesc(
+				t(
+					"Choose the category card landing or a Raindrop-style nested tree sidebar.",
+				),
+			)
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption("cards", t("Category cards"))
+					.addOption("tree", t("Tree sidebar"))
+					.setValue(this.plugin.settings.categoryViewMode)
+					.onChange(async (value) => {
+						this.plugin.settings.categoryViewMode = value === "tree" ? "tree" : "cards";
+						await this.plugin.saveSettings();
+						this.plugin.refreshBookmarkBoards();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName(t("Bookmark layout"))
+			.setDesc(
+				t("How bookmarks are displayed: cards, list, or compact headlines."),
+			)
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption("cards", t("Cards"))
+					.addOption("list", t("List"))
+					.addOption("headlines", t("Headlines"))
+					.setValue(normalizeDisplayMode(this.plugin.settings.displayMode))
+					.onChange(async (value) => {
+						this.plugin.settings.displayMode = normalizeDisplayMode(value);
+						await this.plugin.saveSettings();
+						this.plugin.refreshBookmarkLayout();
 					}),
 			);
 

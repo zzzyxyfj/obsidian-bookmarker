@@ -5,6 +5,7 @@ import { isSafeRemoteUrl } from "./url-safety";
 import { proxiedImage } from "./image";
 import { parseWikilink, toWikilink } from "./cover";
 import { t } from "./i18n";
+import { formatHighlightBlock, formatLocalDate } from "./reading";
 
 // Standard Open Graph image ratio (1200x630). Supplied to the link-embed card so
 // the obsidian-link-embed plugin renders without re-fetching image dimensions.
@@ -162,30 +163,56 @@ function sanitizeText(value: string): string {
 	return out.replace(/\s+/g, " ").trim();
 }
 
+/** Insert `blockLines` at the end of a "## <sectionTitle>" section (or append the section). */
+function insertIntoSection(
+	data: string,
+	sectionTitle: string,
+	blockLines: string[],
+	separateEntries: boolean,
+): string {
+	const lines = data.split("\n");
+	const headingRe = new RegExp(`^##\\s+${sectionTitle}\\s*$`);
+	const sectionIdx = lines.findIndex((l) => headingRe.test(l));
+	if (sectionIdx === -1) {
+		while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
+		lines.push("", `## ${sectionTitle}`, ...blockLines);
+		return lines.join("\n") + "\n";
+	}
+	// Insert before the next heading after the section, or at the section's end.
+	let insertAt = lines.length;
+	for (let i = sectionIdx + 1; i < lines.length; i++) {
+		if (/^#{1,6}\s/.test(lines[i])) {
+			insertAt = i;
+			break;
+		}
+	}
+	while (insertAt > sectionIdx + 1 && lines[insertAt - 1].trim() === "") insertAt--;
+	const insert = [...blockLines];
+	if (separateEntries) {
+		const hasContent = lines.slice(sectionIdx + 1, insertAt).some((l) => l.trim() !== "");
+		if (hasContent) insert.unshift("");
+		if (insertAt < lines.length) insert.push("");
+	}
+	lines.splice(insertAt, 0, ...insert);
+	return lines.join("\n");
+}
+
 /** Append a dated bullet under a "## Notes" section in a bookmark's body. */
 export async function appendNote(app: App, file: TFile, text: string): Promise<void> {
 	const clean = text.replace(/\s+/g, " ").trim();
 	if (!clean) return;
 	const date = new Date().toISOString().slice(0, 10);
 	const line = `- [${date}] ${clean}`;
-	await app.vault.process(file, (data) => {
-		const lines = data.split("\n");
-		const notesIdx = lines.findIndex((l) => /^##\s+Notes\s*$/.test(l));
-		if (notesIdx === -1) {
-			while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
-			lines.push("", "## Notes", line);
-			return lines.join("\n") + "\n";
-		}
-		// Insert before the next heading after "## Notes", or at the section's end.
-		let insertAt = lines.length;
-		for (let i = notesIdx + 1; i < lines.length; i++) {
-			if (/^#{1,6}\s/.test(lines[i])) {
-				insertAt = i;
-				break;
-			}
-		}
-		while (insertAt > notesIdx + 1 && lines[insertAt - 1].trim() === "") insertAt--;
-		lines.splice(insertAt, 0, line);
-		return lines.join("\n");
-	});
+	await app.vault.process(file, (data) =>
+		insertIntoSection(data, "Notes", [line], false),
+	);
+}
+
+/** Append a dated quote callout under a "## Highlights" section in a bookmark's body. */
+export async function appendHighlight(app: App, file: TFile, text: string): Promise<void> {
+	const block = formatHighlightBlock(text, formatLocalDate());
+	if (!block) return;
+	await app.vault.process(file, (data) =>
+		insertIntoSection(data, "Highlights", block.split("\n"), true),
+	);
 }

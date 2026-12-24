@@ -1,23 +1,79 @@
-import { debounce, ItemView, Menu, Notice, normalizePath, TFile, WorkspaceLeaf } from "obsidian";
+import {
+	debounce,
+	getFrontMatterInfo,
+	ItemView,
+	Menu,
+	Notice,
+	normalizePath,
+	TAbstractFile,
+	TFile,
+	TFolder,
+	WorkspaceLeaf,
+} from "obsidian";
 import type BookmarkerPlugin from "./main";
 import { CategoryStyleModal } from "./category-style-modal";
-import { BookmarkItem, isUnderRoot, loadBookmarks } from "./bookmark-data";
+import { CategoryLayoutModal } from "./category-layout-modal";
+import { CategoryPickerModal } from "./category-picker-modal";
+import { findEmptyCategoryFolders } from "./category-maintenance";
+import {
+	effectiveLayout,
+	remapCategoryPreferenceKeys,
+	removeCategoryPreferenceKeys,
+} from "./category-prefs";
+import type { LayoutDefaults } from "./category-prefs";
+import {
+	canDropCategory,
+	categoryLeaf,
+	categoryParent,
+	dropDestinationParent,
+	isCategoryWithin,
+	normalizeCategoryOrder,
+	remapCategoryOrder,
+	remapCategoryPath,
+	removeCategoryBranchFromOrder,
+	reorderCategorySiblings,
+} from "./category-ops";
+import type { CategoryDropPlacement } from "./category-ops";
+import {
+	BookmarkItem,
+	buildCategoryTree,
+	CategoryNode,
+	collectExpandableCategoryPaths,
+	findCategoryNode,
+	isInCategory,
+	isUnderRoot,
+	loadBookmarks,
+} from "./bookmark-data";
 import { renderCategoryIcon } from "./category-icon";
 import { parseWikilink, resolveCover } from "./cover";
 import { trashBookmarks } from "./cover-gc";
 import { removeCover, saveCoverToVault, setCoverFromVault } from "./save-cover";
 import { fetchHtml, parseMetadata } from "./metadata";
-import { readTaxonomy } from "./taxonomy";
+import { internalFolderPaths, readTaxonomy } from "./taxonomy";
 import { classifyBookmark } from "./classifier";
 import { FolderSuggestModal } from "./folder-suggest";
 import { RegenerateTagsModal } from "./regenerate-tags-modal";
-import { appendNote, ensureFolder, sanitizeFolderPath } from "./note-writer";
+import { appendNote, appendHighlight, ensureFolder, sanitizeFolderPath } from "./note-writer";
+import { ReaderModal } from "./reader-modal";
+import { HighlightModal } from "./highlight-modal";
+import { isReminderDue, isValidReminderDate, normalizeReadingStatus } from "./reading";
+import type { ReadingStatus } from "./reading";
 import { AnnotateModal } from "./annotate-modal";
 import { ManageTagModal } from "./manage-tag-modal";
 import { changeTagEverywhere, countTagUsage } from "./tag-ops";
 import { refreshBookmarkCard } from "./refresh-card";
 import { hashPassword, PasswordPromptModal } from "./password-modal";
+import { ConfirmModal } from "./confirm-modal";
+import { TextPromptModal } from "./text-prompt-modal";
+import { isHttpUrl } from "./url-safety";
 import { t } from "./i18n";
+import { normalizeDisplayMode } from "./settings";
+import type { CategoryLayoutPreference, SavedFilter } from "./settings";
+import { collectTagStats } from "./tag-suggest";
+import { matchesSearchQuery, parseSearchQuery } from "./search-query";
+import { extractSearchableBody, FullTextIndex } from "./fulltext";
+import { snapshotMatches, upsertSavedFilter } from "./saved-filters";
+import type { FilterSnapshot } from "./saved-filters";
 
 export const BOOKMARK_VIEW_TYPE = "bookmarker-grid";
 const MAX_CARD_TAGS = 4;
@@ -28,6 +84,12 @@ export class BookmarkView extends ItemView {
 	private readonly plugin: BookmarkerPlugin;
 	private items: BookmarkItem[] = [];
 	private search = "";
+	private readonly fullTextIndex = new FullTextIndex();
+	private fullTextReady = false;
+	private fullTextBuilding: Promise<void> | null = null;
+	private fullTextBuildGeneration = 0;
+	/** Root folder the current full-text index was built for. */
+	private fullTextRoot = "";
 	private relatedTo: BookmarkItem | null = null;
 	private folderFilter = "";
 	private tagFilter = "";
@@ -36,6 +98,8 @@ export class BookmarkView extends ItemView {
 	private favoritesOnly = false;
 	private brokenOnly = false;
 	private showHidden = false;
+	private readingFilter: "all" | ReadingStatus = "all";
+	private dueOnly = false;
 	/** Per-session unlock for the password-gated Hidden toggle; resets on each new board. */
 	private hiddenUnlocked = false;
 	/** Landing shows category tiles; entering one switches to the card grid. */
@@ -51,6 +115,15 @@ export class BookmarkView extends ItemView {
 	/** Paths of cards the user has ticked for a bulk Organize command. */
 	private readonly selected = new Set<string>();
 	private gridEl!: HTMLElement;
+	private subcategoriesEl: HTMLElement | null = null;
+	private treeSidebarEl: HTMLElement | null = null;
+	private treeMainEl: HTMLElement | null = null;
+	/** Category paths whose children are expanded in the tree sidebar. */
+	private readonly expandedTree = new Set<string>();
+	private treeExpandedReady = false;
+	/** Category path currently being dragged in the tree sidebar, if any. */
+	private draggingCategoryPath: string | null = null;
+	private savedFilterSelectEl: HTMLSelectElement | null = null;
 	private tagSectionEl!: HTMLElement;
 	private countEl!: HTMLElement;
 	private deleteBrokenBtn!: HTMLButtonElement;
@@ -75,6 +148,7 @@ export class BookmarkView extends ItemView {
 
 	async onOpen(): Promise<void> {
 		this.rebuild();
+		void this.ensureFullTextIndex();
 
 		// Keep the board live. metadataCache "changed" fires once a file's
 		// frontmatter is parsed, so a freshly saved bookmark appears on its own,
@@ -86,18 +160,40 @@ export class BookmarkView extends ItemView {
 			}),
 		);
 		this.registerEvent(
+			this.app.vault.on("modify", (file) => {
+				if (
+					this.isUnderRoot(file.path) &&
+					file instanceof TFile &&
+					file.extension === "md"
+				) {
+					void this.updateFullTextFile(file);
+				}
+			}),
+		);
+		this.registerEvent(
 			this.app.vault.on("create", (file) => {
-				if (this.isUnderRoot(file.path)) refresh();
+				if (this.isUnderRoot(file.path)) {
+					refresh();
+					if (file instanceof TFile && file.extension === "md") {
+						void this.updateFullTextFile(file);
+					}
+				}
 			}),
 		);
 		this.registerEvent(
 			this.app.vault.on("delete", (file) => {
-				if (this.isUnderRoot(file.path)) refresh();
+				if (this.isUnderRoot(file.path)) {
+					refresh();
+					void this.removeFullTextPath(file.path);
+				}
 			}),
 		);
 		this.registerEvent(
 			this.app.vault.on("rename", (file, oldPath) => {
-				if (this.isUnderRoot(file.path) || this.isUnderRoot(oldPath)) refresh();
+				if (this.isUnderRoot(file.path) || this.isUnderRoot(oldPath)) {
+					refresh();
+					void this.renameFullTextPath(file, oldPath);
+				}
 			}),
 		);
 	}
@@ -107,19 +203,73 @@ export class BookmarkView extends ItemView {
 		return isUnderRoot(path, this.plugin.settings.rootFolder);
 	}
 
+	/** True when the board uses the Raindrop-style category tree sidebar. */
+	private isTreeMode(): boolean {
+		return this.plugin.settings.categoryViewMode === "tree";
+	}
+
+	/** Global layout defaults inherited by categories. */
+	private layoutDefaults(): LayoutDefaults {
+		return {
+			displayMode: normalizeDisplayMode(this.plugin.settings.displayMode),
+			sortMode: this.plugin.settings.sortMode,
+			cardSize: this.plugin.settings.cardSize,
+		};
+	}
+
+	/** Effective layout for the active category (null = All bookmarks). */
+	private effectiveLayout(): LayoutDefaults {
+		return effectiveLayout(
+			this.plugin.settings.categoryPreferences ?? {},
+			this.activeCategory,
+			this.layoutDefaults(),
+		);
+	}
+
+	/** How bookmark items are laid out; invalid stored values fall back to cards. */
+	private displayMode(): "cards" | "list" | "headlines" {
+		return this.effectiveLayout().displayMode;
+	}
+
+	/**
+	 * Write a layout override for the active category, or the global default when
+	 * viewing All bookmarks (activeCategory === null).
+	 */
+	private setCategoryPreference<K extends keyof CategoryLayoutPreference>(
+		key: K,
+		value: CategoryLayoutPreference[K] | undefined,
+	): void {
+		if (this.activeCategory === null) {
+			if (key === "displayMode") {
+				this.plugin.settings.displayMode = normalizeDisplayMode(value);
+			} else if (key === "sortMode") {
+				const mode = value;
+				this.plugin.settings.sortMode =
+					mode === "modified" || mode === "az" || mode === "za" ? mode : "added";
+			} else if (key === "cardSize") {
+				const size = value;
+				this.plugin.settings.cardSize =
+					size === "small" || size === "large" ? size : "medium";
+			}
+		} else {
+			const prefs = (this.plugin.settings.categoryPreferences ??= {});
+			const current: CategoryLayoutPreference = {
+				...(prefs[this.activeCategory] ?? {}),
+			};
+			if (value === undefined) delete current[key];
+			else current[key] = value;
+			if (Object.keys(current).length === 0) delete prefs[this.activeCategory];
+			else prefs[this.activeCategory] = current;
+		}
+		void this.plugin.saveSettings();
+	}
+
 	/** Re-scan the vault and redraw the grid, keeping the toolbar, filters, and selection. */
 	private refreshData(): void {
 		// Selection persists across background vault events; it is cleared only on an
 		// explicit rebuild (Refresh button, filter/domain/related change). Stale paths
 		// are harmless: getSelectedFiles() resolves against the current item set.
 		this.loadBookmarks();
-		// The category landing has no grid/selection to preserve; redraw it in place.
-		if (this.viewMode === "categories" && !this.domainFilter && !this.relatedTo) {
-			this.contentEl.empty();
-			this.contentEl.addClass("bookmarker-board");
-			this.renderCategories();
-			return;
-		}
 		// Leave related mode if its source bookmark was deleted.
 		const related = this.relatedTo;
 		if (related && !this.items.some((i) => i.file.path === related.file.path)) {
@@ -127,10 +277,31 @@ export class BookmarkView extends ItemView {
 			this.rebuild();
 			return;
 		}
+		if (this.isTreeMode()) {
+			if (this.treeSidebarEl?.isConnected && this.treeMainEl?.isConnected) {
+				this.renderTreeSidebar();
+				this.renderGrid();
+			} else {
+				this.rebuild();
+			}
+			return;
+		}
+		// Category landing has no grid/selection to preserve; redraw it in place.
+		if (this.viewMode === "categories" && !this.domainFilter && !this.relatedTo) {
+			this.contentEl.empty();
+			this.contentEl.addClass("bookmarker-board");
+			this.subcategoriesEl = null;
+			this.renderCategories();
+			return;
+		}
 		this.renderGrid();
 	}
 
 	async onClose(): Promise<void> {
+		this.fullTextIndex.clear();
+		this.fullTextReady = false;
+		this.fullTextBuilding = null;
+		this.fullTextBuildGeneration++;
 		this.contentEl.empty();
 	}
 
@@ -138,6 +309,17 @@ export class BookmarkView extends ItemView {
 	refreshLanguage(): void {
 		// WorkspaceLeaf.updateHeader() is not in the public typings but refreshes the tab title.
 		(this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
+		this.rebuild();
+	}
+
+	/** Redraw after the category navigation setting changes to cards or tree. */
+	refreshCategoryLayout(): void {
+		this.viewMode = "categories";
+		this.rebuild();
+	}
+
+	/** Redraw after the item layout setting changes, keeping current category and filters. */
+	refreshDisplayMode(): void {
 		this.rebuild();
 	}
 
@@ -159,6 +341,139 @@ export class BookmarkView extends ItemView {
 		this.rebuild();
 	}
 
+	/** Snapshot of the search box and filter controls stored in a saved filter. */
+	private filterSnapshot(): FilterSnapshot {
+		return {
+			search: this.search,
+			folderFilter: this.folderFilter,
+			tagFilter: this.tagFilter,
+			domainFilter: this.domainFilter,
+			typeFilter: this.typeFilter,
+			favoritesOnly: this.favoritesOnly,
+			brokenOnly: this.brokenOnly,
+			showHidden: this.showHidden,
+		};
+	}
+
+	/** First saved preset exactly matching the current search/filter state, if any. */
+	private matchingSavedFilter(): SavedFilter | undefined {
+		const snapshot = this.filterSnapshot();
+		return this.plugin.settings.savedFilters.find((filter) =>
+			snapshotMatches(filter, snapshot),
+		);
+	}
+
+	/**
+	 * Keep the toolbar dropdown in sync with the current filter state without a
+	 * full rebuild: highlight the matching preset and show/hide the delete option.
+	 */
+	private syncSavedFilterSelect(): void {
+		const sel = this.savedFilterSelectEl;
+		if (!sel) return;
+		const matching = this.matchingSavedFilter();
+		let deleteOption = sel.querySelector<HTMLOptionElement>('option[value="__delete__"]');
+		if (matching) {
+			if (!deleteOption) {
+				deleteOption = sel.createEl("option", {
+					value: "__delete__",
+					text: t("Delete saved filter"),
+				});
+			}
+			sel.value = matching.id;
+		} else {
+			deleteOption?.remove();
+			sel.value = "";
+		}
+	}
+
+	/** Ask for the Hidden password before running `onUnlocked` (when a lock is set). */
+	private requestUnlockHidden(onUnlocked: () => void): void {
+		const lockHash = this.plugin.settings.hiddenLockHash;
+		if (!lockHash) {
+			onUnlocked();
+			return;
+		}
+		new PasswordPromptModal(this.app, (entered) => {
+			void (async () => {
+				try {
+					if ((await hashPassword(entered)) !== lockHash) {
+						new Notice(t("Incorrect password."));
+						return;
+					}
+					this.hiddenUnlocked = true;
+					onUnlocked();
+				} catch {
+					new Notice(t("Could not verify password."));
+				}
+			})();
+		}).open();
+	}
+
+	/** Apply a saved preset, keeping the current category, search scope and layout. */
+	private applySavedFilter(filter: SavedFilter): void {
+		const apply = (): void => {
+			this.search = filter.search;
+			this.folderFilter = filter.folderFilter;
+			this.tagFilter = filter.tagFilter;
+			this.domainFilter = filter.domainFilter;
+			this.typeFilter = filter.typeFilter;
+			this.favoritesOnly = filter.favoritesOnly;
+			this.brokenOnly = filter.brokenOnly;
+			this.showHidden = filter.showHidden;
+			this.rebuild();
+		};
+		if (
+			filter.showHidden &&
+			this.plugin.settings.hiddenLockHash &&
+			!this.hiddenUnlocked
+		) {
+			// Revert the dropdown to the current state until the unlock succeeds.
+			this.syncSavedFilterSelect();
+			this.requestUnlockHidden(apply);
+			return;
+		}
+		apply();
+	}
+
+	private promptSaveFilter(): void {
+		new TextPromptModal(this.app, {
+			title: t("Save current filter"),
+			placeholder: t("Filter name"),
+			onSubmit: (name) => {
+				void (async () => {
+					this.plugin.settings.savedFilters = upsertSavedFilter(
+						this.plugin.settings.savedFilters,
+						name,
+						this.filterSnapshot(),
+					);
+					await this.plugin.saveSettings();
+					this.rebuild();
+				})();
+			},
+		}).open();
+	}
+
+	private async onSavedFilterChange(value: string): Promise<void> {
+		if (value === "__delete__") {
+			const match = this.matchingSavedFilter();
+			if (match) {
+				this.plugin.settings.savedFilters = this.plugin.settings.savedFilters.filter(
+					(filter) => filter.id !== match.id,
+				);
+				await this.plugin.saveSettings();
+				new Notice(t("Saved filter deleted."));
+			}
+			this.rebuild();
+			return;
+		}
+		const filter = this.plugin.settings.savedFilters.find((f) => f.id === value);
+		if (filter) {
+			this.applySavedFilter(filter);
+			return;
+		}
+		this.rebuild();
+	}
+
 	/** Files of the cards the user has selected (resolved against the current set). */
 	getSelectedFiles(): TFile[] {
 		return this.items.filter((i) => this.selected.has(i.file.path)).map((i) => i.file);
@@ -169,21 +484,1146 @@ export class BookmarkView extends ItemView {
 		return this.filtered().map((i) => i.file);
 	}
 
-	/** Full rebuild: re-scan the vault and redraw the active view (categories or cards). */
+	/** Full rebuild: re-scan the vault and redraw the active view (categories, cards, or tree). */
 	private rebuild(): void {
 		this.selected.clear();
 		this.contentEl.empty();
 		this.contentEl.addClass("bookmarker-board");
+		this.subcategoriesEl = null;
+		this.treeSidebarEl = null;
+		this.treeMainEl = null;
+		this.savedFilterSelectEl = null;
 		this.loadBookmarks();
+		if (this.isTreeMode()) {
+			this.renderTreeLayout();
+			return;
+		}
 		// Domain/related drilldowns are inherently card views; force cards mode for them.
 		if (this.viewMode === "categories" && !this.domainFilter && !this.relatedTo) {
 			this.renderCategories();
 			return;
 		}
-		this.renderToolbar();
-		this.gridEl = this.contentEl.createDiv({ cls: "bookmarker-grid" });
-		this.applyCardSize();
+		this.renderToolbar(this.contentEl);
+		this.subcategoriesEl = this.contentEl.createDiv({
+			cls: "bookmarker-subcategories bookmarker-hidden",
+		});
+		this.gridEl = this.contentEl.createDiv({ cls: this.itemsContainerClass() });
+		if (this.displayMode() === "cards") this.applyCardSize();
 		this.renderGrid();
+	}
+
+	/** Raindrop-style board: persistent category tree sidebar + toolbar/cards on the right. */
+	private renderTreeLayout(): void {
+		const layout = this.contentEl.createDiv({ cls: "bookmarker-tree-layout" });
+		const sidebar = layout.createDiv({ cls: "bookmarker-tree-sidebar" });
+		this.treeSidebarEl = sidebar;
+		const main = layout.createDiv({ cls: "bookmarker-tree-main" });
+		this.treeMainEl = main;
+		this.renderTreeSidebar();
+		this.renderTreeMain();
+	}
+
+	/** Rebuild everything on the right of the tree sidebar (e.g. after selecting a node). */
+	private renderTreeMain(): void {
+		const main = this.treeMainEl;
+		if (!main) return;
+		main.empty();
+		this.renderToolbar(main);
+		this.subcategoriesEl = null;
+		this.gridEl = main.createDiv({ cls: this.itemsContainerClass() });
+		if (this.displayMode() === "cards") this.applyCardSize();
+		this.renderGrid();
+	}
+
+	private ensureTreeExpanded(tree: CategoryNode[]): void {
+		if (this.treeExpandedReady) return;
+		const walk = (nodes: CategoryNode[]): void => {
+			for (const node of nodes) {
+				if (node.children.length > 0) this.expandedTree.add(node.path);
+				walk(node.children);
+			}
+		};
+		walk(tree);
+		this.treeExpandedReady = true;
+	}
+
+	private renderTreeSidebar(): void {
+		const sidebar = this.treeSidebarEl;
+		if (!sidebar) return;
+		const scrollTop = sidebar.scrollTop;
+		sidebar.empty();
+
+		const visible = visibleItems(this.items, this.showHidden);
+		const tree = this.categoryTree();
+		this.ensureTreeExpanded(tree);
+		const named = tree.filter((node) => node.path !== "");
+		const uncategorized = tree.find((node) => node.path === "");
+		const expandablePaths = collectExpandableCategoryPaths(tree);
+
+		// Virtual rows at the top, like Raindrop's All bookmarks / Unsorted.
+		this.renderTreeRow(sidebar, {
+			label: t("All bookmarks"),
+			count: visible.length,
+			depth: 0,
+			icon: "library",
+			active: this.activeCategory === null,
+			onSelect: () => this.selectTreeCategory(null),
+		});
+		this.renderTreeRow(sidebar, {
+			label: t("Uncategorized"),
+			count: uncategorized?.directCount ?? 0,
+			depth: 0,
+			icon: "inbox",
+			active: this.activeCategory === "",
+			onSelect: () => this.selectTreeCategory(""),
+		});
+		if (expandablePaths.length > 0) {
+			const actions = sidebar.createDiv({ cls: "bookmarker-tree-actions" });
+			const expandAll = actions.createEl("button", {
+				cls: "bookmarker-tree-action",
+				text: t("Expand all"),
+				attr: { type: "button" },
+			});
+			expandAll.addEventListener("click", () => {
+				for (const path of expandablePaths) this.expandedTree.add(path);
+				this.renderTreeSidebar();
+			});
+			const collapseAll = actions.createEl("button", {
+				cls: "bookmarker-tree-action",
+				text: t("Collapse all"),
+				attr: { type: "button" },
+			});
+			collapseAll.addEventListener("click", () => {
+				this.expandedTree.clear();
+				this.renderTreeSidebar();
+			});
+		}
+		if (named.length > 0) sidebar.createDiv({ cls: "bookmarker-tree-separator" });
+		for (const node of named) this.renderTreeNode(sidebar, node, 0);
+
+		if (this.emptyCategoryFolders().length > 0) {
+			const cleanup = sidebar.createEl("button", {
+				cls: "bookmarker-tree-cleanup",
+				text: t("Clean up empty categories"),
+				attr: { type: "button" },
+			});
+			cleanup.addEventListener("click", () => this.cleanUpEmptyCategories());
+		}
+
+		sidebar.scrollTop = scrollTop;
+	}
+
+	private renderTreeNode(container: HTMLElement, node: CategoryNode, depth: number): void {
+		const hasChildren = node.children.length > 0;
+		const expanded = !hasChildren || this.expandedTree.has(node.path);
+		const style = this.plugin.settings.categoryStyles[node.path];
+		const row = this.renderTreeRow(container, {
+			label: node.name || t("Uncategorized"),
+			count: node.totalCount,
+			depth,
+			icon: style?.icon || "folder",
+			color: style?.color,
+			active: this.activeCategory === node.path,
+			hasChildren,
+			expanded,
+			onToggle: () => {
+				if (this.expandedTree.has(node.path)) this.expandedTree.delete(node.path);
+				else this.expandedTree.add(node.path);
+				this.renderTreeSidebar();
+			},
+			onSelect: () => this.selectTreeCategory(node.path),
+			onMenu: (event) => this.showCategoryMenu(event, node),
+		});
+		this.bindTreeDragEvents(row, node);
+		if (hasChildren && expanded) {
+			for (const child of node.children) this.renderTreeNode(container, child, depth + 1);
+		}
+	}
+
+	private renderTreeRow(
+		container: HTMLElement,
+		opts: {
+			label: string;
+			count: number;
+			depth: number;
+			icon: string;
+			color?: string;
+			active: boolean;
+			hasChildren?: boolean;
+			expanded?: boolean;
+			onToggle?: () => void;
+			onSelect: () => void;
+			onMenu?: (event: MouseEvent) => void;
+		},
+	): HTMLElement {
+		const row = container.createEl("button", {
+			cls: "bookmarker-tree-row",
+			attr: { type: "button" },
+		});
+		row.setCssProps({ "--bm-tree-depth": String(opts.depth) });
+		if (opts.color) row.setCssProps({ "--bm-cat-color": opts.color });
+		if (opts.active) row.addClass("is-active");
+
+		const caret = row.createSpan({ cls: "bookmarker-tree-caret" });
+		if (opts.hasChildren) {
+			caret.setText(opts.expanded ? "▾" : "▸");
+			caret.addEventListener("click", (event) => {
+				event.stopPropagation();
+				opts.onToggle?.();
+			});
+		}
+		const iconEl = row.createSpan({ cls: "bookmarker-tree-icon" });
+		renderCategoryIcon(iconEl, opts.icon);
+		row.createSpan({ cls: "bookmarker-tree-label", text: opts.label });
+		row.createSpan({ cls: "bookmarker-tree-count", text: String(opts.count) });
+		if (opts.onMenu) {
+			const moreLabel = t("More actions");
+			const more = row.createSpan({
+				cls: "bookmarker-tree-more",
+				text: "⋯",
+				attr: { "aria-label": moreLabel, title: moreLabel },
+			});
+			more.addEventListener("click", (event) => {
+				event.stopPropagation();
+				opts.onMenu?.(event);
+			});
+			row.addEventListener("contextmenu", (event) => {
+				event.preventDefault();
+				opts.onMenu?.(event);
+			});
+		}
+		row.addEventListener("click", () => opts.onSelect());
+		return row;
+	}
+
+	/** Drop placement from the pointer position within the row: top/bottom quarters vs middle. */
+	private treeDropPlacement(row: HTMLElement, clientY: number): CategoryDropPlacement {
+		const rect = row.getBoundingClientRect();
+		const ratio = rect.height > 0 ? (clientY - rect.top) / rect.height : 0.5;
+		return ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "inside";
+	}
+
+	private clearTreeDropIndicators(): void {
+		const sidebar = this.treeSidebarEl;
+		if (!sidebar) return;
+		sidebar.querySelectorAll(".bookmarker-tree-row").forEach((el) => {
+			el.removeClass("bookmarker-drop-before");
+			el.removeClass("bookmarker-drop-after");
+			el.removeClass("bookmarker-drop-inside");
+		});
+	}
+
+	private clearTreeDropState(): void {
+		this.draggingCategoryPath = null;
+		const sidebar = this.treeSidebarEl;
+		if (!sidebar) return;
+		sidebar.querySelectorAll(".bookmarker-tree-row").forEach((el) => {
+			el.removeClass("is-dragging");
+		});
+		this.clearTreeDropIndicators();
+	}
+
+	/** Whether a tree drop is structurally valid AND does not collide with an existing folder. */
+	private isTreeDropAllowed(
+		sourcePath: string,
+		targetPath: string,
+		placement: CategoryDropPlacement,
+	): boolean {
+		if (!canDropCategory(sourcePath, targetPath, placement)) return false;
+		const sourceParent = categoryParent(sourcePath);
+		const destParent = dropDestinationParent(sourcePath, targetPath, placement);
+		if (destParent === sourceParent && placement !== "inside") return true;
+		const newPath = destParent
+			? `${destParent}/${categoryLeaf(sourcePath)}`
+			: categoryLeaf(sourcePath);
+		if (newPath === sourcePath) return false;
+		const root = normalizePath(this.plugin.settings.rootFolder);
+		return !this.app.vault.getAbstractFileByPath(normalizePath(`${root}/${newPath}`));
+	}
+
+	private bindTreeDragEvents(row: HTMLElement, node: CategoryNode): void {
+		row.setAttr("draggable", "true");
+
+		row.addEventListener("dragstart", (event) => {
+			this.draggingCategoryPath = node.path;
+			const dt = event.dataTransfer;
+			if (dt) {
+				dt.setData("text/plain", node.path);
+				dt.effectAllowed = "move";
+			}
+			row.addClass("is-dragging");
+		});
+
+		row.addEventListener("dragend", () => this.clearTreeDropState());
+
+		row.addEventListener("dragleave", () => {
+			row.removeClass("bookmarker-drop-before");
+			row.removeClass("bookmarker-drop-after");
+			row.removeClass("bookmarker-drop-inside");
+		});
+
+		row.addEventListener("dragover", (event) => {
+			const source = this.draggingCategoryPath;
+			if (!source) return;
+			const placement = this.treeDropPlacement(row, event.clientY);
+			if (!this.isTreeDropAllowed(source, node.path, placement)) {
+				row.removeClass("bookmarker-drop-before");
+				row.removeClass("bookmarker-drop-after");
+				row.removeClass("bookmarker-drop-inside");
+				return;
+			}
+			event.preventDefault();
+			event.stopPropagation();
+			if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+			this.clearTreeDropIndicators();
+			row.addClass(`bookmarker-drop-${placement}`);
+		});
+
+		row.addEventListener("drop", (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			const source = this.draggingCategoryPath;
+			const placement = this.treeDropPlacement(row, event.clientY);
+			this.clearTreeDropState();
+			if (!source) return;
+			if (!this.isTreeDropAllowed(source, node.path, placement)) return;
+			void this.handleCategoryDrop(source, node.path, placement);
+		});
+	}
+
+	private siblingPathsInTree(parentPath: string): string[] {
+		const tree = this.categoryTree();
+		if (!parentPath) {
+			return tree.filter((node) => node.path !== "").map((node) => node.path);
+		}
+		const parent = findCategoryNode(tree, parentPath);
+		if (!parent) return [];
+		return parent.children.filter((node) => node.path !== "").map((node) => node.path);
+	}
+
+	private namedCategoryPaths(tree: CategoryNode[]): string[] {
+		const out: string[] = [];
+		const walk = (nodes: CategoryNode[]): void => {
+			for (const node of nodes) {
+				if (node.path !== "") out.push(node.path);
+				walk(node.children);
+			}
+		};
+		walk(tree);
+		return out;
+	}
+
+	/** Same-parent sibling reorder triggered by drag or the Move up/down menu items. */
+	private async reorderCategorySibling(
+		path: string,
+		targetPath: string,
+		placement: "before" | "after",
+	): Promise<void> {
+		const siblings = this.siblingPathsInTree(categoryParent(path));
+		this.plugin.settings.categoryOrder = reorderCategorySiblings(
+			normalizeCategoryOrder(this.plugin.settings.categoryOrder),
+			siblings,
+			path,
+			targetPath,
+			placement,
+		);
+		await this.plugin.saveSettings();
+		if (this.isTreeMode()) this.renderTreeSidebar();
+		else this.rebuild();
+	}
+
+	private async handleCategoryDrop(
+		sourcePath: string,
+		targetPath: string,
+		placement: CategoryDropPlacement,
+	): Promise<void> {
+		if (!canDropCategory(sourcePath, targetPath, placement)) return;
+		const sourceParent = categoryParent(sourcePath);
+		const destParent = dropDestinationParent(sourcePath, targetPath, placement);
+
+		// Same-level reorder: only categoryOrder changes, no folders move.
+		if (destParent === sourceParent && placement !== "inside") {
+			const siblings = this.siblingPathsInTree(sourceParent);
+			this.plugin.settings.categoryOrder = reorderCategorySiblings(
+				normalizeCategoryOrder(this.plugin.settings.categoryOrder),
+				siblings,
+				sourcePath,
+				targetPath,
+				placement,
+			);
+			await this.plugin.saveSettings();
+			if (this.isTreeMode()) this.renderTreeSidebar();
+			else this.rebuild();
+			return;
+		}
+
+		// Dropping inside its current parent changes nothing.
+		if (placement === "inside" && destParent === sourceParent) return;
+		await this.moveCategoryToParent(sourcePath, destParent, { targetPath, placement });
+	}
+
+	/** Move a category folder under `destParent` ("", top level, or a category path). */
+	private async moveCategoryToParent(
+		sourcePath: string,
+		destParent: string,
+		position?: { targetPath: string; placement: CategoryDropPlacement },
+	): Promise<void> {
+		const sourceParent = categoryParent(sourcePath);
+		if (destParent === sourceParent) return;
+		const newPath = destParent
+			? `${destParent}/${categoryLeaf(sourcePath)}`
+			: categoryLeaf(sourcePath);
+		if (newPath === sourcePath) return;
+
+		const root = normalizePath(this.plugin.settings.rootFolder);
+		const sourceFull = normalizePath(`${root}/${sourcePath}`);
+		const sourceFolder = this.app.vault.getAbstractFileByPath(sourceFull);
+		if (!(sourceFolder instanceof TFolder)) {
+			new Notice(t("Folder not found: {path}", { path: sourcePath }));
+			return;
+		}
+		const targetFull = normalizePath(`${root}/${newPath}`);
+		if (this.app.vault.getAbstractFileByPath(targetFull)) {
+			new Notice(t("Folder already exists: {path}", { path: newPath }));
+			return;
+		}
+		try {
+			await this.app.fileManager.renameFile(sourceFolder, targetFull);
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			new Notice(t("Move category failed: {msg}", { msg }));
+			return;
+		}
+
+		this.rewriteCategoryPaths(sourcePath, newPath);
+		// Reload so the tree sees the renamed folder before computing sibling order.
+		this.loadBookmarks();
+		const siblings = this.siblingPathsInTree(destParent);
+		let order = normalizeCategoryOrder(this.plugin.settings.categoryOrder);
+		if (!siblings.includes(newPath)) {
+			order = normalizeCategoryOrder([...order, newPath]);
+		} else if (position && position.placement !== "inside") {
+			order = reorderCategorySiblings(
+				order,
+				siblings,
+				newPath,
+				position.targetPath,
+				position.placement,
+			);
+		} else {
+			const others = siblings.filter((path) => path !== newPath);
+			if (others.length > 0) {
+				order = reorderCategorySiblings(
+					order,
+					siblings,
+					newPath,
+					others[others.length - 1],
+					"after",
+				);
+			} else {
+				order = normalizeCategoryOrder([...order, newPath]);
+			}
+		}
+		this.plugin.settings.categoryOrder = order;
+
+		let expanded = destParent;
+		while (expanded) {
+			this.expandedTree.add(expanded);
+			expanded = categoryParent(expanded);
+		}
+		this.selected.clear();
+		await this.plugin.saveSettings();
+		this.rebuild();
+	}
+
+	private promptMoveCategory(path: string): void {
+		const choices = [{ value: "", label: t("Top level") }];
+		for (const candidate of this.namedCategoryPaths(this.categoryTree())) {
+			if (isCategoryWithin(candidate, path)) continue;
+			choices.push({ value: candidate, label: candidate });
+		}
+		new CategoryPickerModal(
+			this.app,
+			choices,
+			t("Choose destination category…"),
+			(value) => {
+				if (value === categoryParent(path)) return;
+				void this.moveCategoryToParent(path, value);
+			},
+		).open();
+	}
+
+	private countFolderFiles(folder: TFolder): number {
+		let count = 0;
+		for (const child of folder.children) {
+			if (child instanceof TFile) count++;
+			else if (child instanceof TFolder) count += this.countFolderFiles(child);
+		}
+		return count;
+	}
+
+	private promptMergeCategory(path: string): void {
+		const choices = [{ value: "", label: t("Uncategorized") }];
+		for (const candidate of this.namedCategoryPaths(this.categoryTree())) {
+			if (isCategoryWithin(candidate, path)) continue;
+			choices.push({ value: candidate, label: candidate });
+		}
+		new CategoryPickerModal(
+			this.app,
+			choices,
+			t("Choose destination category…"),
+			(value) => {
+				if (value && isCategoryWithin(value, path)) return;
+				const root = normalizePath(this.plugin.settings.rootFolder);
+				const sourceFolder = this.app.vault.getAbstractFileByPath(
+					normalizePath(`${root}/${path}`),
+				);
+				const count =
+					sourceFolder instanceof TFolder ? this.countFolderFiles(sourceFolder) : 0;
+				const targetLabel = value || t("Uncategorized");
+				new ConfirmModal(this.app, {
+					title: t("Merge category"),
+					message: t(
+						'Merge "{source}" into "{target}"? {count} bookmark(s) will be moved, and the source category and its subcategories will be removed.',
+						{ source: path, target: targetLabel, count },
+					),
+					onConfirm: () => void this.doMergeCategory(path, value),
+				}).open();
+			},
+		).open();
+	}
+
+	private childNameTaken(folder: TFolder, name: string): boolean {
+		const lower = name.toLowerCase();
+		if (folder.children.some((child) => child.name.toLowerCase() === lower)) {
+			return true;
+		}
+		return this.app.vault.getAbstractFileByPath(normalizePath(`${folder.path}/${name}`)) !== null;
+	}
+
+	private uniqueChildFolderName(targetFolder: TFolder, desired: string): string {
+		let candidate = desired;
+		let n = 1;
+		while (this.childNameTaken(targetFolder, candidate)) {
+			candidate = `${desired} ${n++}`;
+		}
+		return candidate;
+	}
+
+	private uniqueTargetFilePath(targetFolder: TFolder, file: TFile): string {
+		const ext = file.extension ? `.${file.extension}` : "";
+		const rawName = file.name || `${file.basename}${ext}`;
+		const base =
+			ext && rawName.toLowerCase().endsWith(ext.toLowerCase())
+				? rawName.slice(0, rawName.length - ext.length)
+				: rawName;
+		let candidate = rawName;
+		let n = 1;
+		while (this.childNameTaken(targetFolder, candidate)) {
+			candidate = `${base} ${n++}${ext}`;
+		}
+		return normalizePath(`${targetFolder.path}/${candidate}`);
+	}
+
+	private async mergeFolderInto(sourceFolder: TFolder, targetFolder: TFolder): Promise<number> {
+		let moved = 0;
+		const children = [...sourceFolder.children]; // rename mutates sourceFolder.children
+		for (const child of children) {
+			if (child instanceof TFolder) {
+				const match = targetFolder.children.find(
+					(c) => c.name.toLowerCase() === child.name.toLowerCase(),
+				);
+				if (match instanceof TFolder) {
+					moved += await this.mergeFolderInto(child, match);
+					// eslint-disable-next-line obsidianmd/prefer-file-manager-trash-file -- merged empty folder must be removed, not trashed
+					if (child.children.length === 0) await this.app.vault.delete(child);
+				} else {
+					const name = match
+						? this.uniqueChildFolderName(targetFolder, child.name)
+						: child.name;
+					const destPath = normalizePath(`${targetFolder.path}/${name}`);
+					moved += this.countFolderFiles(child);
+					await this.app.fileManager.renameFile(child, destPath);
+				}
+			} else if (child instanceof TFile) {
+				const destPath = this.uniqueTargetFilePath(targetFolder, child);
+				await this.app.fileManager.renameFile(child, destPath);
+				moved++;
+			}
+		}
+		return moved;
+	}
+
+	private cleanupSettingsAfterMerge(sourcePath: string, targetPath: string): void {
+		const styles: Record<string, { color: string; icon: string }> = {};
+		for (const [key, value] of Object.entries(this.plugin.settings.categoryStyles)) {
+			if (!isCategoryWithin(key, sourcePath)) styles[key] = value;
+		}
+		this.plugin.settings.categoryStyles = styles;
+		this.plugin.settings.categoryPreferences = removeCategoryPreferenceKeys(
+			this.plugin.settings.categoryPreferences ?? {},
+			sourcePath,
+		);
+		this.plugin.settings.createdCategories = (
+			this.plugin.settings.createdCategories ?? []
+		).filter((path) => !isCategoryWithin(path, sourcePath));
+		this.plugin.settings.categoryOrder = removeCategoryBranchFromOrder(
+			this.plugin.settings.categoryOrder ?? [],
+			sourcePath,
+		);
+		for (const expanded of [...this.expandedTree]) {
+			if (isCategoryWithin(expanded, sourcePath)) this.expandedTree.delete(expanded);
+		}
+		if (targetPath) {
+			let current = targetPath;
+			while (current) {
+				this.expandedTree.add(current);
+				current = categoryParent(current);
+			}
+		}
+		if (this.activeCategory !== null && isCategoryWithin(this.activeCategory, sourcePath)) {
+			this.activeCategory = targetPath;
+		}
+	}
+
+	private async doMergeCategory(sourcePath: string, targetPath: string): Promise<void> {
+		const root = normalizePath(this.plugin.settings.rootFolder);
+		const sourceFull = normalizePath(`${root}/${sourcePath}`);
+		const sourceFolder = this.app.vault.getAbstractFileByPath(sourceFull);
+		if (!(sourceFolder instanceof TFolder)) {
+			new Notice(t("Folder not found: {path}", { path: sourcePath }));
+			return;
+		}
+		if (targetPath && isCategoryWithin(targetPath, sourcePath)) return;
+
+		try {
+			const targetFull = targetPath ? normalizePath(`${root}/${targetPath}`) : root;
+			await ensureFolder(this.app, targetFull);
+			const targetFolder = this.app.vault.getAbstractFileByPath(targetFull);
+			if (!(targetFolder instanceof TFolder)) {
+				throw new Error(t("Folder not found: {path}", { path: targetPath || root }));
+			}
+			const moved = await this.mergeFolderInto(sourceFolder, targetFolder);
+			if (sourceFolder.children.length > 0) {
+				throw new Error(
+					t("Source category is not empty: {path}", { path: sourcePath }),
+				);
+			}
+			// eslint-disable-next-line obsidianmd/prefer-file-manager-trash-file -- merged source category must be removed, not trashed
+			await this.app.vault.delete(sourceFolder);
+			this.cleanupSettingsAfterMerge(sourcePath, targetPath);
+			this.selected.clear();
+			await this.plugin.saveSettings();
+			const targetLabel = targetPath || t("Uncategorized");
+			new Notice(
+				t("Merged {count} bookmark(s) into {target}.", {
+					count: moved,
+					target: targetLabel,
+				}),
+			);
+			this.rebuild();
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			new Notice(t("Merge failed: {msg}", { msg }));
+			try {
+				const remaining = this.app.vault.getAbstractFileByPath(sourceFull);
+				if (remaining instanceof TFolder && remaining.children.length === 0) {
+					// eslint-disable-next-line obsidianmd/prefer-file-manager-trash-file -- best-effort removal of an empty merged source category
+					await this.app.vault.delete(remaining);
+				}
+				const after = this.app.vault.getAbstractFileByPath(sourceFull);
+				if (!(after instanceof TFolder)) {
+					this.cleanupSettingsAfterMerge(sourcePath, targetPath);
+					this.selected.clear();
+					await this.plugin.saveSettings();
+				}
+			} catch {
+				// Best-effort cleanup after a partial failure; rebuild still reflects moved files.
+			}
+			this.rebuild();
+		}
+	}
+
+	/** Empty folders created from the board, validated against the vault. */
+	private extraCategoryPaths(): string[] {
+		const root = normalizePath(this.plugin.settings.rootFolder);
+		const out: string[] = [];
+		for (const raw of this.plugin.settings.createdCategories ?? []) {
+			const path = raw.trim().replace(/^\/+|\/+$/g, "");
+			if (!path) continue;
+			const folder = this.app.vault.getAbstractFileByPath(normalizePath(`${root}/${path}`));
+			if (folder instanceof TFolder) out.push(path);
+		}
+		return out;
+	}
+
+	/** Visible category tree, including empty board-created categories. */
+	private categoryTree(): CategoryNode[] {
+		return buildCategoryTree(
+			visibleItems(this.items, this.showHidden),
+			this.extraCategoryPaths(),
+			normalizeCategoryOrder(this.plugin.settings.categoryOrder),
+		);
+	}
+
+	/** Select a tree category (null = All bookmarks, "" = Uncategorized) in place. */
+	private selectTreeCategory(category: string | null): void {
+		this.selected.clear();
+		this.activeCategory = category;
+		this.searchScope = category === null ? "global" : "category";
+		this.domainFilter = "";
+		this.relatedTo = null;
+		this.search = "";
+		this.renderTreeSidebar();
+		this.renderTreeMain();
+	}
+
+	/** Context menu for a named category in the tree sidebar (Raindrop-style actions). */
+	private showCategoryMenu(event: MouseEvent, node: CategoryNode): void {
+		const menu = new Menu();
+		const siblings = this.siblingPathsInTree(categoryParent(node.path));
+		const siblingIndex = siblings.indexOf(node.path);
+		menu.addItem((item) =>
+			item
+				.setTitle(t("Open all bookmarks"))
+				.setIcon("external-link")
+				.onClick(() => this.openAllCategoryBookmarks(node.path)),
+		);
+		menu.addItem((item) =>
+			item
+				.setTitle(t("Create nested collection"))
+				.setIcon("folder-plus")
+				.onClick(() => this.createNestedCategory(node.path)),
+		);
+		if (siblingIndex > 0) {
+			menu.addItem((item) =>
+				item
+					.setTitle(t("Move up"))
+					.setIcon("arrow-up")
+					.onClick(() =>
+						void this.reorderCategorySibling(
+							node.path,
+							siblings[siblingIndex - 1],
+							"before",
+						),
+					),
+			);
+		}
+		if (siblingIndex !== -1 && siblingIndex < siblings.length - 1) {
+			menu.addItem((item) =>
+				item
+					.setTitle(t("Move down"))
+					.setIcon("arrow-down")
+					.onClick(() =>
+						void this.reorderCategorySibling(
+							node.path,
+							siblings[siblingIndex + 1],
+							"after",
+						),
+					),
+			);
+		}
+		menu.addItem((item) =>
+			item
+				.setTitle(t("Move to…"))
+				.setIcon("folder")
+				.onClick(() => this.promptMoveCategory(node.path)),
+		);
+		menu.addItem((item) =>
+			item
+				.setTitle(t("Merge into…"))
+				.setIcon("git-merge")
+				.onClick(() => this.promptMergeCategory(node.path)),
+		);
+		menu.addSeparator();
+		menu.addItem((item) =>
+			item
+				.setTitle(t("Select bookmarks"))
+				.setIcon("list-checks")
+				.onClick(() => this.selectCategoryBookmarks(node.path)),
+		);
+		menu.addItem((item) =>
+			item
+				.setTitle(t("Rename"))
+				.setIcon("pencil")
+				.onClick(() => this.renameCategory(node.path)),
+		);
+		menu.addItem((item) =>
+			item
+				.setTitle(t("Change icon / color"))
+				.setIcon("image")
+				.onClick(() => this.editCategoryStyle(node.path)),
+		);
+		menu.addItem((item) =>
+			item
+				.setTitle(t("Layout & sort…"))
+				.setIcon("sliders-horizontal")
+				.onClick(() => this.editCategoryLayout(node.path)),
+		);
+		menu.addItem((item) =>
+			item
+				.setTitle(t("Copy links"))
+				.setIcon("share-2")
+				.onClick(() => void this.copyCategoryLinks(node.path)),
+		);
+		menu.addSeparator();
+		menu.addItem((item) =>
+			item
+				.setTitle(t("Delete"))
+				.setIcon("trash-2")
+				.onClick(() =>
+					this.confirmDeleteCategory(
+						node.path,
+						node.name || t("Uncategorized"),
+						node.totalCount,
+					),
+				),
+		);
+		menu.showAtMouseEvent(event);
+	}
+
+	/** Visible bookmarks in a category branch (the category plus all descendants). */
+	private visibleBranchItems(path: string): BookmarkItem[] {
+		return visibleItems(this.items, this.showHidden).filter((item) =>
+			isInCategory(item.folder, path),
+		);
+	}
+
+	/** Open every bookmark URL in this category branch (capped at 40, like Raindrop). */
+	private openAllCategoryBookmarks(path: string): void {
+		const urls = this.visibleBranchItems(path)
+			.map((item) => item.url)
+			.filter((url) => isHttpUrl(url));
+		if (urls.length === 0) {
+			new Notice(t("No bookmarks to open."));
+			return;
+		}
+		const limit = 40;
+		const batch = urls.slice(0, limit);
+		for (const url of batch) window.open(url, "_blank");
+		new Notice(
+			batch.length < urls.length
+				? t("Opened {count} bookmarks (first 40 of {total}).", {
+						count: batch.length,
+						total: urls.length,
+					})
+				: t("Opened {count} bookmarks.", { count: batch.length }),
+		);
+	}
+
+	/** Tick every bookmark in a category branch for bulk actions. */
+	private selectCategoryBookmarks(path: string): void {
+		this.selected.clear();
+		for (const item of this.visibleBranchItems(path)) {
+			this.selected.add(item.file.path);
+		}
+		this.activeCategory = path;
+		this.searchScope = "category";
+		this.domainFilter = "";
+		this.relatedTo = null;
+		this.search = "";
+		this.renderTreeSidebar();
+		this.renderTreeMain();
+	}
+
+	private createNestedCategory(parentPath: string): void {
+		new TextPromptModal(this.app, {
+			title: t("Create nested collection"),
+			placeholder: t("New category name…"),
+			onSubmit: (value) => void this.doCreateCategory(parentPath, value),
+		}).open();
+	}
+
+	private async doCreateCategory(parentPath: string, rawName: string): Promise<void> {
+		const clean = sanitizeFolderPath(rawName).trim();
+		if (!clean) {
+			new Notice(t("Enter a category name."));
+			return;
+		}
+		const relative = parentPath ? `${parentPath}/${clean}` : clean;
+		const root = normalizePath(this.plugin.settings.rootFolder);
+		const target = normalizePath(`${root}/${relative}`);
+		if (this.app.vault.getAbstractFileByPath(target)) {
+			new Notice(t("A category named \"{name}\" already exists.", { name: clean }));
+			return;
+		}
+		try {
+			await ensureFolder(this.app, target);
+			const created = this.plugin.settings.createdCategories;
+			if (!created.includes(relative)) created.push(relative);
+			const segments = relative.split("/");
+			let prefix = "";
+			for (let i = 0; i < segments.length - 1; i++) {
+				prefix = prefix ? `${prefix}/${segments[i]}` : segments[i];
+				this.expandedTree.add(prefix);
+			}
+			await this.plugin.saveSettings();
+			this.activeCategory = relative;
+			this.searchScope = "category";
+			this.domainFilter = "";
+			this.relatedTo = null;
+			this.search = "";
+			this.rebuild();
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			new Notice(t("Create failed: {msg}", { msg }));
+		}
+	}
+
+	private renameCategory(path: string): void {
+		const current = path.split("/").pop() || path;
+		new TextPromptModal(this.app, {
+			title: t("Rename category"),
+			initial: current,
+			placeholder: t("Category name…"),
+			onSubmit: (value) => void this.doRenameCategory(path, value),
+		}).open();
+	}
+
+	private async doRenameCategory(oldPath: string, rawName: string): Promise<void> {
+		const clean = sanitizeFolderPath(rawName).trim();
+		if (!clean || clean.includes("/")) {
+			new Notice(t("Enter a single folder name."));
+			return;
+		}
+		const slash = oldPath.lastIndexOf("/");
+		const parent = slash === -1 ? "" : oldPath.slice(0, slash);
+		const oldLeaf = oldPath.slice(slash + 1);
+		if (clean === oldLeaf) return;
+		const newPath = parent ? `${parent}/${clean}` : clean;
+		const root = normalizePath(this.plugin.settings.rootFolder);
+		const folder = this.app.vault.getAbstractFileByPath(normalizePath(`${root}/${oldPath}`));
+		if (!(folder instanceof TFolder)) {
+			new Notice(t("Folder not found: {path}", { path: oldPath }));
+			return;
+		}
+		const target = normalizePath(`${root}/${newPath}`);
+		if (this.app.vault.getAbstractFileByPath(target)) {
+			new Notice(t("Folder already exists: {path}", { path: newPath }));
+			return;
+		}
+		try {
+			await this.app.fileManager.renameFile(folder, target);
+			this.rewriteCategoryPaths(oldPath, newPath);
+			await this.plugin.saveSettings();
+			this.rebuild();
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			new Notice(t("Rename failed: {msg}", { msg }));
+		}
+	}
+
+	/** Keep styles, created folders, order, expansion and selection coherent after a rename. */
+	private rewriteCategoryPaths(oldPrefix: string, newPrefix: string): void {
+		const styles = this.plugin.settings.categoryStyles;
+		const nextStyles: Record<string, { color: string; icon: string }> = {};
+		for (const [key, value] of Object.entries(styles)) {
+			nextStyles[remapCategoryPath(key, oldPrefix, newPrefix)] = value;
+		}
+		this.plugin.settings.categoryStyles = nextStyles;
+		this.plugin.settings.categoryPreferences = remapCategoryPreferenceKeys(
+			this.plugin.settings.categoryPreferences ?? {},
+			oldPrefix,
+			newPrefix,
+		);
+		this.plugin.settings.createdCategories = (
+			this.plugin.settings.createdCategories ?? []
+		).map((path) => remapCategoryPath(path, oldPrefix, newPrefix));
+		this.plugin.settings.categoryOrder = remapCategoryOrder(
+			this.plugin.settings.categoryOrder ?? [],
+			oldPrefix,
+			newPrefix,
+		);
+		const nextExpanded = new Set<string>();
+		for (const path of this.expandedTree) {
+			nextExpanded.add(remapCategoryPath(path, oldPrefix, newPrefix));
+		}
+		this.expandedTree.clear();
+		for (const path of nextExpanded) this.expandedTree.add(path);
+		if (this.activeCategory !== null) {
+			this.activeCategory = remapCategoryPath(this.activeCategory, oldPrefix, newPrefix);
+		}
+	}
+
+	private confirmDeleteCategory(path: string, label: string, count: number): void {
+		new ConfirmModal(this.app, {
+			title: t("Delete category"),
+			message: t(
+				'Delete category "{name}" and its {count} bookmark(s)? They will be moved to the trash.',
+				{ name: label, count },
+			),
+			confirmLabel: t("Delete"),
+			onConfirm: () => void this.deleteCategory(path),
+		}).open();
+	}
+
+	private async deleteCategory(path: string): Promise<void> {
+		const root = normalizePath(this.plugin.settings.rootFolder);
+		const folder = this.app.vault.getAbstractFileByPath(normalizePath(`${root}/${path}`));
+		try {
+			if (folder instanceof TFolder) await this.app.fileManager.trashFile(folder);
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			new Notice(t("Delete failed: {msg}", { msg }));
+			return;
+		}
+
+		const keep = (key: string): boolean => key !== path && !key.startsWith(`${path}/`);
+		const styles: Record<string, { color: string; icon: string }> = {};
+		for (const [key, value] of Object.entries(this.plugin.settings.categoryStyles)) {
+			if (keep(key)) styles[key] = value;
+		}
+		this.plugin.settings.categoryStyles = styles;
+		this.plugin.settings.categoryPreferences = removeCategoryPreferenceKeys(
+			this.plugin.settings.categoryPreferences ?? {},
+			path,
+		);
+		this.plugin.settings.createdCategories = (
+			this.plugin.settings.createdCategories ?? []
+		).filter(keep);
+		this.plugin.settings.categoryOrder = removeCategoryBranchFromOrder(
+			this.plugin.settings.categoryOrder ?? [],
+			path,
+		);
+		for (const expanded of [...this.expandedTree]) {
+			if (!keep(expanded)) this.expandedTree.delete(expanded);
+		}
+		if (this.activeCategory !== null && !keep(this.activeCategory)) {
+			this.activeCategory = null;
+			this.searchScope = "global";
+		}
+		await this.plugin.saveSettings();
+		this.rebuild();
+	}
+
+	private emptyCategoryFolders(): TFolder[] {
+		const root = normalizePath(this.plugin.settings.rootFolder);
+		const rootFolder = this.app.vault.getAbstractFileByPath(root);
+		if (!(rootFolder instanceof TFolder)) return [];
+		const internal = internalFolderPaths(root, this.plugin.settings.brokenFolderName);
+		return findEmptyCategoryFolders(rootFolder, root, internal);
+	}
+
+	private relativeCategoryPath(path: string, root: string): string {
+		const prefix = `${root}/`;
+		return path.startsWith(prefix) ? path.slice(prefix.length) : path;
+	}
+
+	/** Command palette and tree-sidebar entrypoint: confirm, then remove empty folders. */
+	cleanUpEmptyCategories(): void {
+		const folders = this.emptyCategoryFolders();
+		if (folders.length === 0) {
+			new Notice(t("No empty categories to clean up."));
+			return;
+		}
+		const root = normalizePath(this.plugin.settings.rootFolder);
+		const relativePaths = folders.map((folder) =>
+			this.relativeCategoryPath(folder.path, root),
+		);
+		const shown = relativePaths.slice(0, 8).join("\n");
+		const list = relativePaths.length > 8 ? `${shown}\n…` : shown;
+		const message =
+			t("Clean up {count} empty category(ies)?", { count: folders.length }) +
+			"\n" +
+			t(
+				"This removes empty folders under the bookmark root. Bookmarks are not affected.\n\n{list}",
+				{ list },
+			);
+		new ConfirmModal(this.app, {
+			title: t("Clean up empty categories"),
+			message,
+			onConfirm: () => void this.removeEmptyCategoryFolders(folders),
+		}).open();
+	}
+
+	private async removeEmptyCategoryFolders(folders: TFolder[]): Promise<void> {
+		const root = normalizePath(this.plugin.settings.rootFolder);
+		let removed = 0;
+		let failed = 0;
+		let lastError = "";
+		const removedPaths: string[] = [];
+		for (const snapshot of folders) {
+			const current = this.app.vault.getAbstractFileByPath(snapshot.path);
+			if (!(current instanceof TFolder)) continue;
+			if (this.countFolderFiles(current) > 0) {
+				failed++;
+				continue;
+			}
+			try {
+				const relative = this.relativeCategoryPath(current.path, root);
+				// eslint-disable-next-line obsidianmd/prefer-file-manager-trash-file -- empty category folders are deleted without trash by design
+				await this.app.vault.delete(current);
+				removed++;
+				if (relative) removedPaths.push(relative);
+			} catch (error) {
+				failed++;
+				lastError = error instanceof Error ? error.message : String(error);
+			}
+		}
+		if (removedPaths.length > 0) {
+			const keep = (key: string): boolean =>
+				!removedPaths.some((removedPath) => isCategoryWithin(key, removedPath));
+			const styles: Record<string, { color: string; icon: string }> = {};
+			for (const [key, value] of Object.entries(this.plugin.settings.categoryStyles)) {
+				if (keep(key)) styles[key] = value;
+			}
+			this.plugin.settings.categoryStyles = styles;
+			let preferences = this.plugin.settings.categoryPreferences ?? {};
+			for (const removedPath of removedPaths) {
+				preferences = removeCategoryPreferenceKeys(preferences, removedPath);
+			}
+			this.plugin.settings.categoryPreferences = preferences;
+			this.plugin.settings.createdCategories = (
+				this.plugin.settings.createdCategories ?? []
+			).filter(keep);
+			let order = normalizeCategoryOrder(this.plugin.settings.categoryOrder);
+			for (const removedPath of removedPaths) {
+				order = removeCategoryBranchFromOrder(order, removedPath);
+			}
+			this.plugin.settings.categoryOrder = order;
+			for (const expanded of [...this.expandedTree]) {
+				if (!keep(expanded)) this.expandedTree.delete(expanded);
+			}
+			if (this.activeCategory !== null && !keep(this.activeCategory)) {
+				this.activeCategory = null;
+				this.searchScope = "global";
+			}
+			await this.plugin.saveSettings();
+		}
+		this.rebuild();
+		if (removed > 0) {
+			new Notice(t("Removed {count} empty categories.", { count: removed }));
+		}
+		if (failed > 0) {
+			new Notice(
+				lastError
+					? t("Cleanup failed: {msg}", { msg: lastError })
+					: failed === 1
+						? t("{count} removal failed.", { count: failed })
+						: t("{count} removals failed.", { count: failed }),
+			);
+		}
+	}
+
+	/** Local equivalent of Raindrop's Share: copy branch bookmarks as Markdown links. */
+	private async copyCategoryLinks(path: string): Promise<void> {
+		const items = this.visibleBranchItems(path).filter((item) => Boolean(item.url));
+		if (items.length === 0) {
+			new Notice(t("No bookmarks to copy."));
+			return;
+		}
+		const text = items
+			.map((item) => {
+				const title = item.title.replace(/[[\]]/g, "\\$&");
+				return `- [${title}](${item.url})`;
+			})
+			.join("\n");
+		try {
+			await navigator.clipboard.writeText(text);
+			new Notice(t("Copied {count} links.", { count: items.length }));
+		} catch {
+			new Notice(t("Could not copy links."));
+		}
 	}
 
 	/** Minimum grid column width for the chosen card size. */
@@ -193,7 +1633,7 @@ export class BookmarkView extends ItemView {
 
 	/** Grid CSS variables for the chosen card size: width, fixed height/cover, title/tag scale. */
 	private sizeVars(): Record<string, string> {
-		switch (this.plugin.settings.cardSize) {
+		switch (this.effectiveLayout().cardSize) {
 			case "small":
 				return {
 					"--bm-card-min": "160px",
@@ -226,10 +1666,22 @@ export class BookmarkView extends ItemView {
 		this.gridEl.setCssProps(this.sizeVars());
 	}
 
+	/** Items container class for the active display mode. */
+	private itemsContainerClass(): string {
+		switch (this.displayMode()) {
+			case "list":
+				return "bookmarker-list";
+			case "headlines":
+				return "bookmarker-headlines";
+			default:
+				return "bookmarker-grid";
+		}
+	}
+
 	/**
-	 * Category landing: a tile per subfolder of the root ("" = Uncategorized), so the board
-	 * opens without loading every card. Each tile carries a customizable color and icon and
-	 * drills into the cards view scoped to that category.
+	 * Category landing: one tile per top-level category so the board opens without
+	 * loading every card. Nested categories open from tiles shown inside a category
+	 * (see `renderSubcategories`), and each tile carries a customizable color and icon.
 	 */
 	private renderCategories(): void {
 		const header = this.contentEl.createDiv({ cls: "bookmarker-toolbar" });
@@ -271,15 +1723,11 @@ export class BookmarkView extends ItemView {
 		const refresh = header.createEl("button", { cls: "bookmarker-toolbar-btn", text: t("Refresh") });
 		refresh.addEventListener("click", () => this.rebuild());
 
-		const counts = new Map<string, number>();
-		for (const item of this.items) {
-			if (item.hidden && !this.showHidden) continue;
-			counts.set(item.folder, (counts.get(item.folder) ?? 0) + 1);
-		}
+		const tree = this.categoryTree();
 
 		const grid = this.contentEl.createDiv({ cls: "bookmarker-category-grid" });
 		grid.setCssProps({ "--bm-card-min": this.cardMin() });
-		if (counts.size === 0) {
+		if (tree.length === 0) {
 			grid.createDiv({
 				cls: "bookmarker-empty",
 				text: this.items.length ? t("No categories.") : t("No bookmarks yet."),
@@ -287,16 +1735,31 @@ export class BookmarkView extends ItemView {
 			return;
 		}
 
-		// Named categories alphabetically; Uncategorized ("") always last.
-		const categories = [...counts.keys()].sort(
-			(a, b) => Number(a === "") - Number(b === "") || a.localeCompare(b),
-		);
-		for (const category of categories) {
-			this.renderCategoryTile(grid, category, counts.get(category) ?? 0);
-		}
+		// Top-level categories in user order; Uncategorized ("") always last.
+		for (const node of tree) this.renderCategoryTile(grid, node);
 	}
 
-	private renderCategoryTile(grid: HTMLElement, category: string, count: number): void {
+	/** Child category tiles shown above the cards while browsing a nested category. */
+	private renderSubcategories(): void {
+		const container = this.subcategoriesEl;
+		if (!container) return;
+		container.empty();
+		container.addClass("bookmarker-hidden");
+		if (this.activeCategory === null) return;
+
+		const tree = this.categoryTree();
+		const node = findCategoryNode(tree, this.activeCategory);
+		if (!node || node.children.length === 0) return;
+
+		container.removeClass("bookmarker-hidden");
+		container.createDiv({ cls: "bookmarker-subcategory-title", text: t("Subcategories") });
+		const grid = container.createDiv({ cls: "bookmarker-category-grid" });
+		grid.setCssProps({ "--bm-card-min": this.cardMin() });
+		for (const child of node.children) this.renderCategoryTile(grid, child);
+	}
+
+	private renderCategoryTile(grid: HTMLElement, node: CategoryNode): void {
+		const category = node.path;
 		const style = this.plugin.settings.categoryStyles[category] ?? { color: "", icon: "" };
 		const tile = grid.createDiv({ cls: "bookmarker-category-tile" });
 		if (style.color) tile.setCssProps({ "--bm-cat-color": style.color });
@@ -305,7 +1768,8 @@ export class BookmarkView extends ItemView {
 		renderCategoryIcon(iconEl, style.icon || "folder");
 
 		const body = tile.createDiv({ cls: "bookmarker-category-body" });
-		body.createDiv({ cls: "bookmarker-category-name", text: category || t("Uncategorized") });
+		body.createDiv({ cls: "bookmarker-category-name", text: node.name || t("Uncategorized") });
+		const count = node.totalCount;
 		body.createDiv({
 			cls: "bookmarker-category-count",
 			text:
@@ -325,12 +1789,7 @@ export class BookmarkView extends ItemView {
 			this.editCategoryStyle(category);
 		});
 
-		tile.addEventListener("click", () => {
-			this.activeCategory = category;
-			this.searchScope = "category";
-			this.viewMode = "cards";
-			this.rebuild();
-		});
+		tile.addEventListener("click", () => this.filterByCategory(category));
 	}
 
 	private editCategoryStyle(category: string): void {
@@ -343,34 +1802,210 @@ export class BookmarkView extends ItemView {
 				if (!color && !icon) delete this.plugin.settings.categoryStyles[category];
 				else this.plugin.settings.categoryStyles[category] = { color, icon };
 				void this.plugin.saveSettings();
+				if (this.isTreeMode()) this.renderTreeSidebar();
+				else this.rebuild();
+			},
+		}).open();
+	}
+
+	private editCategoryLayout(category: string): void {
+		const preferences = this.plugin.settings.categoryPreferences ?? {};
+		new CategoryLayoutModal(this.app, {
+			category,
+			preference: preferences[category] ?? {},
+			defaults: this.layoutDefaults(),
+			onSave: (preference) => {
+				const prefs = (this.plugin.settings.categoryPreferences ??= {});
+				if (Object.keys(preference).length === 0) delete prefs[category];
+				else prefs[category] = preference;
+				void this.plugin.saveSettings();
 				this.rebuild();
 			},
 		}).open();
 	}
 
 	private loadBookmarks(): void {
+		const root = normalizePath(this.plugin.settings.rootFolder);
+		const rootChanged = this.fullTextRoot !== root;
+		if (rootChanged) {
+			this.fullTextRoot = root;
+			this.fullTextReady = false;
+			this.fullTextBuildGeneration++;
+			this.fullTextBuilding = null;
+			this.fullTextIndex.clear();
+		}
 		this.items = loadBookmarks(this.app, this.plugin.settings);
+		this.applyFullTextToItems();
+		if (rootChanged || (!this.fullTextReady && !this.fullTextBuilding)) {
+			void this.ensureFullTextIndex();
+		}
 	}
 
-	private renderToolbar(): void {
-		const toolbar = this.contentEl.createDiv({ cls: "bookmarker-toolbar" });
+	/** Fill `bodyText` on the current items from the full-text index. */
+	private applyFullTextToItems(): void {
+		for (const item of this.items) {
+			item.bodyText = this.fullTextIndex.get(item.file.path);
+		}
+	}
 
-		const back = toolbar.createEl("button", {
-			cls: "bookmarker-toolbar-btn",
-			text: t("← Categories"),
-		});
-		back.addEventListener("click", () => {
-			this.viewMode = "categories";
-			this.activeCategory = null;
-			this.domainFilter = "";
-			this.relatedTo = null;
-			this.search = "";
-			this.rebuild();
-		});
+	/** Read a note's body (frontmatter stripped) as searchable lowercase text. */
+	private async indexFile(file: TFile): Promise<string> {
+		try {
+			const content = await this.app.vault.cachedRead(file);
+			const info = getFrontMatterInfo(content);
+			return extractSearchableBody(content.slice(info.contentStart));
+		} catch {
+			return "";
+		}
+	}
+
+	/** Build the full-text index once for the current bookmark set. */
+	private async ensureFullTextIndex(): Promise<void> {
+		if (this.fullTextReady) return;
+		if (this.fullTextBuilding) return this.fullTextBuilding;
+		const generation = ++this.fullTextBuildGeneration;
+		const files = this.items.map((item) => item.file);
+		const build = (async () => {
+			try {
+				const next = new FullTextIndex();
+				await Promise.all(
+					files.map(async (file) => {
+						const text = await this.indexFile(file);
+						if (text) next.setText(file.path, text);
+					}),
+				);
+				if (generation !== this.fullTextBuildGeneration) return;
+				this.fullTextIndex.clear();
+				for (const file of files) {
+					const text = next.get(file.path);
+					if (text) this.fullTextIndex.setText(file.path, text);
+				}
+				this.fullTextReady = true;
+				this.applyFullTextToItems();
+				this.rerenderIfSearching();
+			} catch {
+				// Single-file failures are handled in indexFile; leave the index
+				// not-ready so a later open/rebuild can retry.
+			}
+		})();
+		this.fullTextBuilding = build;
+		try {
+			await build;
+		} finally {
+			if (this.fullTextBuilding === build) this.fullTextBuilding = null;
+		}
+	}
+
+	/** Re-read one note and update its indexed body. */
+	private async updateFullTextFile(file: TFile): Promise<void> {
+		const building = this.fullTextBuilding;
+		if (building) await building.catch(() => undefined);
+		if (!this.isUnderRoot(file.path)) return;
+		const text = await this.indexFile(file);
+		if (!this.isUnderRoot(file.path)) return;
+		this.fullTextIndex.setText(file.path, text);
+		this.applyFullTextToItems();
+		this.rerenderIfSearching();
+	}
+
+	private async removeFullTextPath(path: string): Promise<void> {
+		const building = this.fullTextBuilding;
+		if (building) await building.catch(() => undefined);
+		this.fullTextIndex.remove(path);
+		this.applyFullTextToItems();
+		this.rerenderIfSearching();
+	}
+
+	private async renameFullTextPath(file: TAbstractFile, oldPath: string): Promise<void> {
+		const building = this.fullTextBuilding;
+		if (building) await building.catch(() => undefined);
+		const oldUnderRoot = this.isUnderRoot(oldPath);
+		const newUnderRoot = this.isUnderRoot(file.path);
+		if (!oldUnderRoot && !newUnderRoot) return;
+		if (file instanceof TFolder) {
+			// A folder rename can change many child paths at once; rebuild from
+			// the refreshed bookmark list instead of trying to remap individually.
+			this.fullTextReady = false;
+			this.fullTextBuildGeneration++;
+			this.fullTextBuilding = null;
+			this.fullTextIndex.clear();
+			this.applyFullTextToItems();
+			this.rerenderIfSearching();
+			return;
+		}
+		if (newUnderRoot && file instanceof TFile && file.extension === "md") {
+			if (oldUnderRoot) this.fullTextIndex.rename(oldPath, file.path);
+			await this.updateFullTextFile(file);
+			return;
+		}
+		if (oldUnderRoot) this.fullTextIndex.remove(oldPath);
+		if (newUnderRoot) this.fullTextIndex.remove(file.path);
+		this.applyFullTextToItems();
+		this.rerenderIfSearching();
+	}
+
+	private rerenderIfSearching(): void {
+		if (this.search.trim() && this.gridEl?.isConnected) this.renderGrid();
+	}
+
+	private renderToolbar(containerEl: HTMLElement): void {
+		const toolbar = containerEl.createDiv({ cls: "bookmarker-toolbar" });
+
+		if (!this.isTreeMode()) {
+			const back = toolbar.createEl("button", {
+				cls: "bookmarker-toolbar-btn",
+				text: t("← Categories"),
+			});
+			back.addEventListener("click", () => {
+				this.viewMode = "categories";
+				this.activeCategory = null;
+				this.domainFilter = "";
+				this.relatedTo = null;
+				this.search = "";
+				this.rebuild();
+			});
+		}
+
+		// Breadcrumb trail while browsing a category (click an ancestor to move up).
+		if (this.activeCategory !== null) {
+			const crumbs = toolbar.createDiv({ cls: "bookmarker-breadcrumbs" });
+			if (this.activeCategory === "") {
+				crumbs.createSpan({
+					cls: "bookmarker-crumb bookmarker-crumb-current",
+					text: t("Uncategorized"),
+				});
+			} else {
+				const segments = this.activeCategory.split("/").filter(Boolean);
+				let prefix = "";
+				segments.forEach((segment, index) => {
+					prefix = prefix ? `${prefix}/${segment}` : segment;
+					if (index > 0) {
+						crumbs.createSpan({ cls: "bookmarker-crumb-sep", text: "›" });
+					}
+					const isLast = index === segments.length - 1;
+					if (isLast) {
+						crumbs.createSpan({
+							cls: "bookmarker-crumb bookmarker-crumb-current",
+							text: segment,
+						});
+					} else {
+						const crumb = crumbs.createEl("button", {
+							cls: "bookmarker-crumb",
+							text: segment,
+						});
+						crumb.addEventListener("click", () => {
+							if (this.isTreeMode()) this.selectTreeCategory(prefix);
+							else this.filterByCategory(prefix);
+						});
+					}
+				});
+			}
+		}
 
 		// Scope toggle: search/filter within the entered category, or across all bookmarks.
-		if (this.activeCategory !== null) {
-			const label = this.activeCategory || t("Uncategorized");
+		if (this.activeCategory !== null && !this.isTreeMode()) {
+			const lastSegment = this.activeCategory.split("/").pop();
+			const label = this.activeCategory === "" ? t("Uncategorized") : lastSegment || this.activeCategory;
 			const scopeSel = toolbar.createEl("select", { cls: "bookmarker-scope-select" });
 			scopeSel.createEl("option", { value: "category", text: t('In "{label}"', { label }) });
 			scopeSel.createEl("option", { value: "global", text: t("All bookmarks") });
@@ -403,14 +2038,48 @@ export class BookmarkView extends ItemView {
 			});
 		}
 
+		const searchSyntaxHint = t(
+			'Search syntax: tag:foo domain:example.com type:article folder:Work/Sub content:"exact phrase" is:favorite -word',
+		);
 		const searchInput = toolbar.createEl("input", {
 			cls: "bookmarker-search",
-			attr: { type: "search", placeholder: t("Search bookmarks…") },
+			attr: {
+				type: "search",
+				placeholder: t("Search bookmarks…"),
+				title: searchSyntaxHint,
+				"aria-label": searchSyntaxHint,
+			},
 		});
 		searchInput.value = this.search;
 		searchInput.addEventListener("input", () => {
 			this.search = searchInput.value.toLowerCase().trim();
 			this.renderGrid();
+		});
+
+		const savedSel = toolbar.createEl("select", {
+			cls: "bookmarker-saved-filter-select",
+			attr: { "aria-label": t("Saved filters") },
+		});
+		this.savedFilterSelectEl = savedSel;
+		savedSel.createEl("option", { value: "", text: t("Saved filters…") });
+		for (const filter of this.plugin.settings.savedFilters) {
+			savedSel.createEl("option", { value: filter.id, text: filter.name });
+		}
+		savedSel.createEl("option", { value: "__save__", text: t("Save current filter…") });
+		this.syncSavedFilterSelect();
+		savedSel.addEventListener("change", () => {
+			const value = savedSel.value;
+			if (value === "__save__") {
+				// Reset before opening the modal so cancelling leaves no stale selection.
+				this.syncSavedFilterSelect();
+				this.promptSaveFilter();
+				return;
+			}
+			if (!value) {
+				savedSel.value = "";
+				return;
+			}
+			void this.onSavedFilterChange(value);
 		});
 
 		const folders = unique(
@@ -421,6 +2090,10 @@ export class BookmarkView extends ItemView {
 		for (const folder of folders) {
 			folderSel.createEl("option", { value: folder, text: folder });
 		}
+		if (this.folderFilter && !folders.includes(this.folderFilter)) {
+			folderSel.createEl("option", { value: this.folderFilter, text: this.folderFilter });
+		}
+		folderSel.value = this.folderFilter;
 		folderSel.addEventListener("change", () => {
 			this.folderFilter = folderSel.value;
 			this.renderGrid();
@@ -432,9 +2105,36 @@ export class BookmarkView extends ItemView {
 		const typeSel = toolbar.createEl("select", { cls: "bookmarker-type-select" });
 		typeSel.createEl("option", { value: "", text: t("All types") });
 		for (const type of types) typeSel.createEl("option", { value: type, text: t(type) });
+		if (this.typeFilter && !types.includes(this.typeFilter)) {
+			typeSel.createEl("option", { value: this.typeFilter, text: t(this.typeFilter) });
+		}
 		typeSel.value = this.typeFilter;
 		typeSel.addEventListener("change", () => {
 			this.typeFilter = typeSel.value;
+			this.renderGrid();
+		});
+
+		const readingSel = toolbar.createEl("select", { cls: "bookmarker-reading-select" });
+		readingSel.createEl("option", { value: "all", text: t("All statuses") });
+		readingSel.createEl("option", { value: "unread", text: t("Unread") });
+		readingSel.createEl("option", { value: "reading", text: t("Reading") });
+		readingSel.createEl("option", { value: "done", text: t("Done") });
+		readingSel.value = this.readingFilter;
+		readingSel.addEventListener("change", () => {
+			const value = readingSel.value;
+			this.readingFilter =
+				value === "unread" || value === "reading" || value === "done" ? value : "all";
+			this.renderGrid();
+		});
+
+		const dueChip = toolbar.createSpan({
+			cls: "bookmarker-tag-chip",
+			text: t("Due"),
+		});
+		if (this.dueOnly) dueChip.addClass("bookmarker-tag-active");
+		dueChip.addEventListener("click", () => {
+			this.dueOnly = !this.dueOnly;
+			dueChip.toggleClass("bookmarker-tag-active", this.dueOnly);
 			this.renderGrid();
 		});
 
@@ -471,25 +2171,15 @@ export class BookmarkView extends ItemView {
 			if (this.showHidden || !lockHash || this.hiddenUnlocked) {
 				this.showHidden = !this.showHidden;
 				showHiddenChip.toggleClass("bookmarker-tag-active", this.showHidden);
-				this.renderGrid();
+				this.refreshAfterVisibilityChange();
 				return;
 			}
 			// Locked and turning on → require the password first.
-			new PasswordPromptModal(this.app, (entered) => {
-				void (async () => {
-					try {
-						if ((await hashPassword(entered)) !== lockHash) {
-							new Notice(t("Incorrect password."));
-							return;
-						}
-						this.hiddenUnlocked = true;
-						this.showHidden = true;
-						this.renderGrid();
-					} catch {
-						new Notice(t("Could not verify password."));
-					}
-				})();
-			}).open();
+			this.requestUnlockHidden(() => {
+				this.showHidden = true;
+				showHiddenChip.toggleClass("bookmarker-tag-active", this.showHidden);
+				this.refreshAfterVisibilityChange();
+			});
 		});
 
 		const selectAll = toolbar.createEl("button", {
@@ -524,6 +2214,18 @@ export class BookmarkView extends ItemView {
 		hideSelectedBtn.addEventListener("click", () => void this.hideSelected());
 		this.hideSelectedBtn = hideSelectedBtn;
 
+		const layout = this.effectiveLayout();
+
+		const layoutSel = toolbar.createEl("select", { cls: "bookmarker-layout-select" });
+		layoutSel.createEl("option", { value: "cards", text: t("Cards") });
+		layoutSel.createEl("option", { value: "list", text: t("List") });
+		layoutSel.createEl("option", { value: "headlines", text: t("Headlines") });
+		layoutSel.value = layout.displayMode;
+		layoutSel.addEventListener("change", () => {
+			this.setCategoryPreference("displayMode", normalizeDisplayMode(layoutSel.value));
+			this.rebuild();
+		});
+
 		const sizeSel = toolbar.createEl("select", { cls: "bookmarker-size-select" });
 		for (const [value, label] of [
 			["small", t("Small cards")],
@@ -532,30 +2234,33 @@ export class BookmarkView extends ItemView {
 		] as const) {
 			sizeSel.createEl("option", { value, text: label });
 		}
-		sizeSel.value = this.plugin.settings.cardSize;
+		sizeSel.value = layout.cardSize;
 		sizeSel.addEventListener("change", () => {
 			const size = sizeSel.value;
-			this.plugin.settings.cardSize =
-				size === "small" || size === "large" ? size : "medium";
-			void this.plugin.saveSettings();
+			this.setCategoryPreference(
+				"cardSize",
+				size === "small" || size === "large" ? size : "medium",
+			);
 			this.applyCardSize();
 		});
+		if (this.displayMode() !== "cards") sizeSel.addClass("bookmarker-hidden");
 
 		const sortSel = toolbar.createEl("select", { cls: "bookmarker-sort-select" });
 		for (const [value, label] of [
 			["added", t("Added")],
 			["modified", t("Modified")],
-			["az", "A → Z"],
-			["za", "Z → A"],
+			["az", t("A → Z")],
+			["za", t("Z → A")],
 		] as const) {
 			sortSel.createEl("option", { value, text: label });
 		}
-		sortSel.value = this.plugin.settings.sortMode;
+		sortSel.value = layout.sortMode;
 		sortSel.addEventListener("change", () => {
 			const mode = sortSel.value;
-			this.plugin.settings.sortMode =
-				mode === "modified" || mode === "az" || mode === "za" ? mode : "added";
-			void this.plugin.saveSettings();
+			this.setCategoryPreference(
+				"sortMode",
+				mode === "modified" || mode === "az" || mode === "za" ? mode : "added",
+			);
 			this.renderGrid();
 		});
 
@@ -583,7 +2288,7 @@ export class BookmarkView extends ItemView {
 
 		this.countEl = toolbar.createSpan({ cls: "bookmarker-count" });
 
-		this.tagSectionEl = this.contentEl.createDiv({ cls: "bookmarker-tag-section" });
+		this.tagSectionEl = containerEl.createDiv({ cls: "bookmarker-tag-section" });
 		this.renderTagSection();
 	}
 
@@ -697,6 +2402,7 @@ export class BookmarkView extends ItemView {
 		new ManageTagModal(this.app, {
 			tag,
 			usage,
+			suggestions: collectTagStats(this.items),
 			onReplace: (replacement) => this.applyTagChange(tag, replacement),
 			onDelete: () => this.applyTagChange(tag, null),
 		}).open();
@@ -732,6 +2438,8 @@ export class BookmarkView extends ItemView {
 	}
 
 	private renderGrid(): void {
+		this.syncSavedFilterSelect();
+		this.renderSubcategories();
 		this.gridEl.empty();
 		const items = this.filtered();
 		this.countEl.setText(
@@ -754,7 +2462,12 @@ export class BookmarkView extends ItemView {
 			});
 			return;
 		}
-		for (const item of items) this.renderCard(item);
+		const mode = this.displayMode();
+		for (const item of items) {
+			if (mode === "list") this.renderListRow(item);
+			else if (mode === "headlines") this.renderHeadlineRow(item);
+			else this.renderCard(item);
+		}
 	}
 
 	/** Builds the shared filter options from current view state, for `matchesFilters`. */
@@ -770,6 +2483,8 @@ export class BookmarkView extends ItemView {
 			brokenOnly: this.brokenOnly,
 			tagFilter: this.tagFilter,
 			showHidden: this.showHidden,
+			readingFilter: this.readingFilter,
+			dueOnly: this.dueOnly,
 		};
 	}
 
@@ -784,7 +2499,7 @@ export class BookmarkView extends ItemView {
 	private sortItems(items: BookmarkItem[]): BookmarkItem[] {
 		const byTitle = (a: BookmarkItem, b: BookmarkItem): number =>
 			a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
-		switch (this.plugin.settings.sortMode) {
+		switch (this.effectiveLayout().sortMode) {
 			case "modified":
 				return items.sort((a, b) => b.modified - a.modified);
 			case "az":
@@ -801,40 +2516,18 @@ export class BookmarkView extends ItemView {
 		return computeRelatedItems(this.items, source, opts);
 	}
 
-	private renderCard(item: BookmarkItem): void {
-		const card = this.gridEl.createDiv({ cls: "bookmarker-card" });
-
-		const cover = card.createDiv({ cls: "bookmarker-card-cover" });
-
-		// Checkbox and star live on the card (not the cover) so they sit in the
-		// small strip above the image instead of glued to its top edge.
-		const select = card.createEl("input", {
-			cls: "bookmarker-card-select",
-			attr: { type: "checkbox", "aria-label": t("Select bookmark") },
-		});
-		select.checked = this.selected.has(item.file.path);
-		select.addEventListener("click", (event) => event.stopPropagation());
-		select.addEventListener("change", () => {
-			if (select.checked) this.selected.add(item.file.path);
+	private bindSelectCheckbox(input: HTMLInputElement, item: BookmarkItem, cls?: string): void {
+		if (cls) input.addClass(cls);
+		input.checked = this.selected.has(item.file.path);
+		input.addEventListener("click", (event) => event.stopPropagation());
+		input.addEventListener("change", () => {
+			if (input.checked) this.selected.add(item.file.path);
 			else this.selected.delete(item.file.path);
 			this.renderGrid();
 		});
+	}
 
-		const source = resolveCover(this.app, item.image, item.file.path);
-		if (source.kind !== "none") {
-			cover.createEl("img", { attr: { src: source.src, loading: "lazy" } });
-		} else {
-			cover.addClass("bookmarker-card-cover-empty");
-			// A wikilink that no longer resolves reads as "missing", not "never had one".
-			const missing = parseWikilink(item.image) !== null;
-			cover.setText(missing ? t("Missing cover") : item.domain || t("No cover"));
-		}
-
-		const star = card.createSpan({
-			cls: "bookmarker-card-star",
-			text: item.favorite ? "★" : "☆",
-		});
-		if (item.favorite) star.addClass("bookmarker-card-star-on");
+	private bindStarToggle(star: HTMLElement, item: BookmarkItem): void {
 		let busy = false;
 		star.addEventListener("click", (event) => {
 			event.stopPropagation();
@@ -858,6 +2551,78 @@ export class BookmarkView extends ItemView {
 					busy = false;
 				});
 		});
+	}
+
+	private bindOpenAndMenu(el: HTMLElement, item: BookmarkItem): void {
+		el.addEventListener("click", () => {
+			void this.app.workspace.getLeaf(false).openFile(item.file);
+		});
+
+		el.addEventListener("contextmenu", (event) => {
+			event.preventDefault();
+			this.showCardMenu(event, item);
+		});
+	}
+
+	/** Type / broken / hidden/status badges shared by list and headline rows. */
+	private renderItemMetaBadges(parent: HTMLElement, item: BookmarkItem): void {
+		if (item.readingStatus === "reading") {
+			parent.createSpan({
+				cls: "bookmarker-list-badge bookmarker-list-badge--reading",
+				text: t("Reading"),
+			});
+		} else if (item.readingStatus === "done") {
+			parent.createSpan({
+				cls: "bookmarker-list-badge bookmarker-list-badge--done",
+				text: t("Done"),
+			});
+		}
+		if (item.type && item.type !== "link") {
+			parent.createSpan({ cls: "bookmarker-list-badge", text: t(item.type) });
+		}
+		if (item.broken) {
+			parent.createSpan({
+				cls: "bookmarker-list-badge bookmarker-list-badge--broken",
+				text: t("broken"),
+			});
+		}
+		if (item.hidden && this.showHidden) {
+			parent.createSpan({
+				cls: "bookmarker-list-badge bookmarker-list-badge--hidden",
+				text: t("hidden"),
+			});
+		}
+	}
+
+	private renderCard(item: BookmarkItem): void {
+		const card = this.gridEl.createDiv({ cls: "bookmarker-card" });
+
+		const cover = card.createDiv({ cls: "bookmarker-card-cover" });
+
+		// Checkbox and star live on the card (not the cover) so they sit in the
+		// small strip above the image instead of glued to its top edge.
+		const select = card.createEl("input", {
+			cls: "bookmarker-card-select",
+			attr: { type: "checkbox", "aria-label": t("Select bookmark") },
+		});
+		this.bindSelectCheckbox(select, item);
+
+		const source = resolveCover(this.app, item.image, item.file.path);
+		if (source.kind !== "none") {
+			cover.createEl("img", { attr: { src: source.src, loading: "lazy" } });
+		} else {
+			cover.addClass("bookmarker-card-cover-empty");
+			// A wikilink that no longer resolves reads as "missing", not "never had one".
+			const missing = parseWikilink(item.image) !== null;
+			cover.setText(missing ? t("Missing cover") : item.domain || t("No cover"));
+		}
+
+		const star = card.createSpan({
+			cls: "bookmarker-card-star",
+			text: item.favorite ? "★" : "☆",
+		});
+		if (item.favorite) star.addClass("bookmarker-card-star-on");
+		this.bindStarToggle(star, item);
 
 		if (item.type && item.type !== "link") {
 			cover.createSpan({ cls: "bookmarker-card-type", text: t(item.type) });
@@ -881,14 +2646,78 @@ export class BookmarkView extends ItemView {
 			}
 		}
 
-		card.addEventListener("click", () => {
-			void this.app.workspace.getLeaf(false).openFile(item.file);
-		});
+		this.bindOpenAndMenu(card, item);
+	}
 
-		card.addEventListener("contextmenu", (event) => {
-			event.preventDefault();
-			this.showCardMenu(event, item);
+	private renderListRow(item: BookmarkItem): void {
+		const row = this.gridEl.createDiv({ cls: "bookmarker-list-row" });
+		if (item.hidden && this.showHidden) row.addClass("bookmarker-list-row--hidden");
+
+		const select = row.createEl("input", {
+			cls: "bookmarker-list-select",
+			attr: { type: "checkbox", "aria-label": t("Select bookmark") },
 		});
+		this.bindSelectCheckbox(select, item);
+
+		const cover = row.createDiv({ cls: "bookmarker-list-cover" });
+		const source = resolveCover(this.app, item.image, item.file.path);
+		if (source.kind !== "none") {
+			cover.createEl("img", { attr: { src: source.src, loading: "lazy" } });
+		} else {
+			const missing = parseWikilink(item.image) !== null;
+			cover.setText(missing ? t("Missing cover") : item.domain || t("No cover"));
+		}
+
+		const body = row.createDiv({ cls: "bookmarker-list-body" });
+		body.createDiv({ cls: "bookmarker-list-title", text: item.title });
+		const meta = body.createDiv({ cls: "bookmarker-list-meta" });
+		if (item.domain) meta.createSpan({ cls: "bookmarker-list-domain", text: item.domain });
+		this.renderItemMetaBadges(meta, item);
+		if (item.description) {
+			body.createDiv({ cls: "bookmarker-list-desc", text: item.description });
+		}
+		if (item.tags.length) {
+			const tagsEl = body.createDiv({ cls: "bookmarker-list-tags" });
+			for (const tag of item.tags.slice(0, MAX_CARD_TAGS)) {
+				tagsEl.createSpan({ cls: "bookmarker-tag-chip", text: tag });
+			}
+		}
+
+		const star = row.createSpan({
+			cls: "bookmarker-list-star",
+			text: item.favorite ? "★" : "☆",
+		});
+		if (item.favorite) star.addClass("bookmarker-card-star-on");
+		this.bindStarToggle(star, item);
+
+		this.bindOpenAndMenu(row, item);
+	}
+
+	private renderHeadlineRow(item: BookmarkItem): void {
+		const row = this.gridEl.createDiv({ cls: "bookmarker-headline-row" });
+		if (item.hidden && this.showHidden) row.addClass("bookmarker-headline-row--hidden");
+
+		const select = row.createEl("input", {
+			cls: "bookmarker-headline-select",
+			attr: { type: "checkbox", "aria-label": t("Select bookmark") },
+		});
+		this.bindSelectCheckbox(select, item);
+
+		row.createDiv({ cls: "bookmarker-headline-title", text: item.title });
+		const meta = row.createDiv({ cls: "bookmarker-headline-meta" });
+		if (item.domain) {
+			meta.createSpan({ cls: "bookmarker-headline-domain", text: item.domain });
+		}
+		this.renderItemMetaBadges(meta, item);
+
+		const star = row.createSpan({
+			cls: "bookmarker-headline-star",
+			text: item.favorite ? "★" : "☆",
+		});
+		if (item.favorite) star.addClass("bookmarker-card-star-on");
+		this.bindStarToggle(star, item);
+
+		this.bindOpenAndMenu(row, item);
 	}
 
 	private showCardMenu(event: MouseEvent, item: BookmarkItem): void {
@@ -898,6 +2727,22 @@ export class BookmarkView extends ItemView {
 				.setTitle(t("Open URL"))
 				.setIcon("external-link")
 				.onClick(() => window.open(item.url, "_blank")),
+		);
+		menu.addItem((i) =>
+			i
+				.setTitle(t("Read article"))
+				.setIcon("book-open")
+				.onClick(() => new ReaderModal(this.app, item).open()),
+		);
+		menu.addItem((i) =>
+			i
+				.setTitle(t("Add highlight…"))
+				.setIcon("highlighter")
+				.onClick(() =>
+					new HighlightModal(this.app, item.title, "", (text) => {
+						void this.addHighlight(item, text);
+					}).open(),
+				),
 		);
 		menu.addItem((i) =>
 			i
@@ -956,6 +2801,34 @@ export class BookmarkView extends ItemView {
 				.onClick(() => void this.toggleHidden(item)),
 		);
 		menu.addSeparator();
+		const statusItems: Array<[ReadingStatus, string]> = [
+			["unread", "Mark unread"],
+			["reading", "Mark reading"],
+			["done", "Mark done"],
+		];
+		for (const [status, titleKey] of statusItems) {
+			menu.addItem((i) =>
+				i
+					.setTitle(t(titleKey))
+					.setChecked(item.readingStatus === status)
+					.onClick(() => void this.setReadingStatus(item, status)),
+			);
+		}
+		menu.addItem((i) =>
+			i
+				.setTitle(t("Set reminder…"))
+				.setIcon("alarm-clock")
+				.onClick(() => this.promptReminder(item)),
+		);
+		if (item.reminderAt) {
+			menu.addItem((i) =>
+				i
+					.setTitle(t("Clear reminder"))
+					.setIcon("bell-off")
+					.onClick(() => void this.clearReminder(item)),
+			);
+		}
+		menu.addSeparator();
 		menu.addItem((i) =>
 			i
 				.setTitle(t("Delete"))
@@ -981,6 +2854,78 @@ export class BookmarkView extends ItemView {
 		}).open();
 	}
 
+	private async addHighlight(item: BookmarkItem, text: string): Promise<void> {
+		try {
+			await appendHighlight(this.app, item.file, text);
+			new Notice(t("Highlight saved."));
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			new Notice(t("Save highlight failed: {msg}", { msg }));
+		}
+	}
+
+	private async setReadingStatus(item: BookmarkItem, status: ReadingStatus): Promise<void> {
+		try {
+			await this.app.fileManager.processFrontMatter(
+				item.file,
+				(fm: Record<string, unknown>) => {
+					fm.readingStatus = status;
+				},
+			);
+			item.readingStatus = normalizeReadingStatus(status);
+			this.renderGrid();
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			new Notice(t("Failed to update reading status: {msg}", { msg }));
+		}
+	}
+
+	private promptReminder(item: BookmarkItem): void {
+		new TextPromptModal(this.app, {
+			title: t("Set reminder"),
+			placeholder: "YYYY-MM-DD",
+			initial: item.reminderAt,
+			onSubmit: (value) => {
+				const trimmed = value.trim();
+				if (!isValidReminderDate(trimmed)) {
+					new Notice(t("Enter a valid date (YYYY-MM-DD)."));
+					return;
+				}
+				void (async () => {
+					try {
+						await this.app.fileManager.processFrontMatter(
+							item.file,
+							(fm: Record<string, unknown>) => {
+								fm.reminderAt = trimmed;
+							},
+						);
+						item.reminderAt = trimmed;
+						this.renderGrid();
+					} catch (error) {
+						const msg = error instanceof Error ? error.message : String(error);
+						new Notice(t("Failed to update reminder: {msg}", { msg }));
+					}
+				})();
+			},
+		}).open();
+	}
+
+	private async clearReminder(item: BookmarkItem): Promise<void> {
+		try {
+			await this.app.fileManager.processFrontMatter(
+				item.file,
+				(fm: Record<string, unknown>) => {
+					delete fm.reminderAt;
+				},
+			);
+			item.reminderAt = "";
+			this.renderGrid();
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			new Notice(t("Failed to update reminder: {msg}", { msg }));
+		}
+	}
+
 	private async deleteBookmark(item: BookmarkItem): Promise<void> {
 		// The board auto-refreshes from the vault delete event. A downloaded cover
 		// nothing else points at goes with the note.
@@ -999,7 +2944,7 @@ export class BookmarkView extends ItemView {
 				},
 			);
 			item.hidden = next;
-			this.renderGrid();
+			this.refreshAfterVisibilityChange();
 		} catch (error) {
 			const msg = error instanceof Error ? error.message : String(error);
 			new Notice(t("Failed to update hidden: {msg}", { msg }));
@@ -1048,6 +2993,12 @@ export class BookmarkView extends ItemView {
 					? t("{count} bookmark could not be hidden.", { count: failed })
 					: t("{count} bookmarks could not be hidden.", { count: failed }),
 			);
+		this.refreshAfterVisibilityChange();
+	}
+
+	/** Hidden-state changes affect both the card list and the tree sidebar counts. */
+	private refreshAfterVisibilityChange(): void {
+		if (this.isTreeMode()) this.renderTreeSidebar();
 		this.renderGrid();
 	}
 
@@ -1099,16 +3050,22 @@ export class BookmarkView extends ItemView {
 				taxonomy,
 			);
 			notice.hide();
-			new RegenerateTagsModal(this.app, item.title, classification.tags, (tags) => {
-				void this.app.fileManager
-					.processFrontMatter(item.file, (fm: Record<string, unknown>) => {
-						fm.tags = tags;
-					})
-					.catch((error: unknown) => {
-						const msg = error instanceof Error ? error.message : String(error);
-						new Notice(t("Failed to update tags: {msg}", { msg }));
-					});
-			}).open();
+			new RegenerateTagsModal(
+				this.app,
+				item.title,
+				classification.tags,
+				(tags) => {
+					void this.app.fileManager
+						.processFrontMatter(item.file, (fm: Record<string, unknown>) => {
+							fm.tags = tags;
+						})
+						.catch((error: unknown) => {
+							const msg = error instanceof Error ? error.message : String(error);
+							new Notice(t("Failed to update tags: {msg}", { msg }));
+						});
+				},
+				collectTagStats(this.items),
+			).open();
 		} catch (error) {
 			notice.hide();
 			const msg = error instanceof Error ? error.message : String(error);
@@ -1116,11 +3073,6 @@ export class BookmarkView extends ItemView {
 		}
 	}
 
-}
-
-/** The text a search runs against for one bookmark (substring, AND across terms). */
-function haystack(item: BookmarkItem): string {
-	return `${item.title} ${item.domain} ${item.url} ${item.tags.join(" ")} ${item.description}`;
 }
 
 /** The shared filter criteria applied by both normal browsing and related-bookmarks mode. */
@@ -1135,6 +3087,8 @@ export interface BookmarkFilterOptions {
 	brokenOnly: boolean;
 	tagFilter: string;
 	showHidden: boolean;
+	readingFilter: "all" | ReadingStatus;
+	dueOnly: boolean;
 }
 
 /**
@@ -1145,12 +3099,15 @@ export interface BookmarkFilterOptions {
  * bypassing them.
  */
 export function matchesFilters(item: BookmarkItem, opts: BookmarkFilterOptions): boolean {
-	if (item.hidden && !opts.showHidden) return false;
-	// Category scope: constrain to the entered category unless scope is global.
+	const query = parseSearchQuery(opts.search);
+	const explicitHidden = query.flags.hidden === true;
+	if (item.hidden && !opts.showHidden && !explicitHidden) return false;
+	// Category scope: constrain to the entered category (and its nested subcategories)
+	// unless scope is global.
 	if (
 		opts.searchScope === "category" &&
 		opts.activeCategory !== null &&
-		item.folder !== opts.activeCategory
+		!isInCategory(item.folder, opts.activeCategory)
 	) {
 		return false;
 	}
@@ -1165,14 +3122,20 @@ export function matchesFilters(item: BookmarkItem, opts: BookmarkFilterOptions):
 	if (opts.favoritesOnly && !item.favorite) return false;
 	if (opts.brokenOnly && !item.broken) return false;
 	if (opts.tagFilter && !item.tags.includes(opts.tagFilter)) return false;
-	// Substring token AND: every whitespace-separated word must appear (case-insensitive)
-	// in the item's searchable text. Predictable and word-order independent.
-	const terms = opts.search ? opts.search.split(/\s+/).filter(Boolean) : [];
-	if (terms.length) {
-		const text = haystack(item).toLowerCase();
-		if (!terms.every((term) => text.includes(term))) return false;
+	if (opts.readingFilter !== "all" && item.readingStatus !== opts.readingFilter) {
+		return false;
 	}
-	return true;
+	if (
+		opts.dueOnly &&
+		!(
+			item.reminderAt !== "" &&
+			isReminderDue(item.reminderAt) &&
+			item.readingStatus !== "done"
+		)
+	) {
+		return false;
+	}
+	return matchesSearchQuery(item, query);
 }
 
 /**

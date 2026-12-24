@@ -38,6 +38,8 @@ function makeItem(overrides: Partial<BookmarkItem> = {}): BookmarkItem {
 		broken: false,
 		hidden: false,
 		description: "",
+		readingStatus: "unread",
+		reminderAt: "",
 		...overrides,
 	};
 }
@@ -108,6 +110,8 @@ function baseOpts(overrides: Partial<BookmarkFilterOptions> = {}): BookmarkFilte
 		brokenOnly: false,
 		tagFilter: "",
 		showHidden: false,
+		readingFilter: "all",
+		dueOnly: false,
 		...overrides,
 	};
 }
@@ -132,6 +136,23 @@ void test("matchesFilters: category scope excludes items outside the active cate
 	assert.equal(
 		matchesFilters(item, baseOpts({ searchScope: "global", activeCategory: "Videos" })),
 		true,
+	);
+});
+
+void test("matchesFilters: category scope includes nested subcategories", () => {
+	const nested = makeItem({ folder: "Work/AI" });
+	assert.equal(
+		matchesFilters(nested, baseOpts({ searchScope: "category", activeCategory: "Work" })),
+		true,
+	);
+	assert.equal(
+		matchesFilters(nested, baseOpts({ searchScope: "category", activeCategory: "Work/AI" })),
+		true,
+	);
+	// Prefix must end at a path boundary: "Wor" is not the parent "Work".
+	assert.equal(
+		matchesFilters(nested, baseOpts({ searchScope: "category", activeCategory: "Wor" })),
+		false,
 	);
 });
 
@@ -177,6 +198,91 @@ void test("matchesFilters: hidden items are excluded unless showHidden is set", 
 	assert.equal(matchesFilters(item, baseOpts({ showHidden: true })), true);
 });
 
+void test("matchesFilters: readingFilter matches unread/reading/done", () => {
+	const unread = makeItem({ readingStatus: "unread" });
+	const reading = makeItem({ readingStatus: "reading" });
+	const done = makeItem({ readingStatus: "done" });
+	assert.equal(matchesFilters(unread, baseOpts({ readingFilter: "unread" })), true);
+	assert.equal(matchesFilters(reading, baseOpts({ readingFilter: "unread" })), false);
+	assert.equal(matchesFilters(reading, baseOpts({ readingFilter: "reading" })), true);
+	assert.equal(matchesFilters(done, baseOpts({ readingFilter: "reading" })), false);
+	assert.equal(matchesFilters(done, baseOpts({ readingFilter: "done" })), true);
+	assert.equal(matchesFilters(unread, baseOpts({ readingFilter: "done" })), false);
+	assert.equal(matchesFilters(done, baseOpts({ readingFilter: "all" })), true);
+});
+
+void test("matchesFilters: dueOnly keeps due unfinished items only", () => {
+	const opts = baseOpts({ dueOnly: true });
+	assert.equal(
+		matchesFilters(makeItem({ reminderAt: "2000-01-01", readingStatus: "unread" }), opts),
+		true,
+	);
+	assert.equal(
+		matchesFilters(makeItem({ reminderAt: "2000-01-01", readingStatus: "reading" }), opts),
+		true,
+	);
+	assert.equal(
+		matchesFilters(makeItem({ reminderAt: "2000-01-01", readingStatus: "done" }), opts),
+		false,
+	);
+	assert.equal(
+		matchesFilters(makeItem({ reminderAt: "2999-01-01", readingStatus: "unread" }), opts),
+		false,
+	);
+	assert.equal(
+		matchesFilters(makeItem({ reminderAt: "", readingStatus: "unread" }), opts),
+		false,
+	);
+});
+
+void test("matchesFilters: reading status and due filters combine with existing filters (AND)", () => {
+	const item = makeItem({
+		title: "Rust async guide",
+		tags: ["rust"],
+		folder: "Reading/Web",
+		readingStatus: "reading",
+		reminderAt: "2000-01-01",
+	});
+	assert.equal(
+		matchesFilters(
+			item,
+			baseOpts({
+				search: "rust",
+				tagFilter: "rust",
+				readingFilter: "reading",
+				dueOnly: true,
+				searchScope: "category",
+				activeCategory: "Reading",
+			}),
+		),
+		true,
+	);
+	assert.equal(
+		matchesFilters(
+			item,
+			baseOpts({
+				search: "rust",
+				tagFilter: "rust",
+				readingFilter: "done",
+				dueOnly: true,
+			}),
+		),
+		false,
+	);
+	assert.equal(
+		matchesFilters(
+			item,
+			baseOpts({
+				search: "missing",
+				tagFilter: "rust",
+				readingFilter: "reading",
+				dueOnly: true,
+			}),
+		),
+		false,
+	);
+});
+
 void test("computeRelatedItems: a related-but-filtered-out item is excluded from the final result", () => {
 	const source = makeItem({
 		title: "Source",
@@ -219,5 +325,37 @@ void test("computeRelatedItems: relatedness ranking (shared tags, then domain) i
 	assert.deepEqual(
 		related.map((i) => i.title),
 		["TwoShared", "OneShared"],
+	);
+});
+
+void test("matchesFilters: search matches bookmark bodyText through searchHaystack", () => {
+	const item = makeItem({
+		title: "Unrelated",
+		description: "",
+		bodyText: "notes about zebracross",
+	});
+	assert.equal(matchesFilters(item, baseOpts({ search: "zebracross" })), true);
+	assert.equal(
+		matchesFilters(item, baseOpts({ search: 'content:"about zebracross"' })),
+		true,
+	);
+	assert.equal(matchesFilters(item, baseOpts({ search: "content:missing" })), false);
+});
+
+void test("matchesFilters: hidden bookmarks stay hidden even when bodyText matches", () => {
+	const hidden = makeItem({
+		title: "Secret",
+		hidden: true,
+		bodyText: "zebracross notes",
+	});
+	assert.equal(matchesFilters(hidden, baseOpts({ search: "zebracross" })), false);
+	assert.equal(matchesFilters(hidden, baseOpts({ search: "content:zebracross" })), false);
+	assert.equal(
+		matchesFilters(hidden, baseOpts({ search: "zebracross", showHidden: true })),
+		true,
+	);
+	assert.equal(
+		matchesFilters(hidden, baseOpts({ search: "content:zebracross", showHidden: true })),
+		true,
 	);
 });
