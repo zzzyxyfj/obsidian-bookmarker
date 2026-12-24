@@ -1,4 +1,5 @@
 import { App, ButtonComponent, Modal, Setting } from "obsidian";
+import { t } from "./i18n";
 
 interface ManageTagOptions {
 	tag: string;
@@ -24,16 +25,17 @@ export class ManageTagModal extends Modal {
 
 	onOpen(): void {
 		const { contentEl } = this;
-		contentEl.createEl("h2", { text: `Manage tag "${this.opts.tag}"` });
+		contentEl.createEl("h2", { text: t('Manage tag "{tag}"', { tag: this.opts.tag }) });
 		contentEl.createEl("p", {
 			cls: "bookmarker-domain-notice",
-			text:
-				`Used on ${this.opts.usage} bookmark${this.opts.usage === 1 ? "" : "s"}. ` +
-				`Replace it with another tag, or delete it from all of them.`,
+			text: t(
+				"Used on {usage} bookmark(s). Replace it with another tag, or delete it from all of them.",
+				{ usage: this.opts.usage },
+			),
 		});
 
-		new Setting(contentEl).setName("Replace with").addText((text) => {
-			text.setPlaceholder("new tag (optional)").onChange((value) => {
+		new Setting(contentEl).setName(t("Replace with")).addText((text) => {
+			text.setPlaceholder(t("new tag (optional)")).onChange((value) => {
 				this.replacement = value.replace(/^#/, "").trim();
 				this.replaceButton?.setDisabled(this.replacement.length === 0);
 			});
@@ -48,15 +50,15 @@ export class ManageTagModal extends Modal {
 		new Setting(contentEl)
 			.addButton((button) => {
 				this.replaceButton = button;
-				button.setButtonText("Replace").setCta().setDisabled(true).onClick(() => this.doReplace());
+				button.setButtonText(t("Replace")).setCta().setDisabled(true).onClick(() => this.doReplace());
 			})
 			.addButton((button) => {
 				// mod-warning is the stable CSS class behind the (version-gated) destructive
 				// button helpers; applying it directly keeps minAppVersion at 1.7.2.
 				button.buttonEl.addClass("mod-warning");
-				button.setButtonText("Delete from all").onClick(() => this.doDelete());
+				button.setButtonText(t("Delete from all")).onClick(() => this.doDelete());
 			})
-			.addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()));
+			.addButton((button) => button.setButtonText(t("Cancel")).onClick(() => this.close()));
 	}
 
 	onClose(): void {

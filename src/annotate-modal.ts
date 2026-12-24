@@ -1,4 +1,5 @@
 import { App, Modal, Setting } from "obsidian";
+import { t } from "./i18n";
 
 /** Small text box to add a dated note to a bookmark. */
 export class AnnotateModal extends Modal {
@@ -14,11 +15,11 @@ export class AnnotateModal extends Modal {
 
 	onOpen(): void {
 		const { contentEl } = this;
-		contentEl.createEl("h2", { text: "Add note" });
+		contentEl.createEl("h2", { text: t("Add note") });
 		contentEl.createEl("p", { cls: "bookmarker-domain-notice", text: this.bookmarkTitle });
 
 		new Setting(contentEl).addTextArea((area) => {
-			area.setPlaceholder("Your note…").onChange((v) => {
+			area.setPlaceholder(t("Your note…")).onChange((v) => {
 				this.text = v;
 			});
 			area.inputEl.addClass("bookmarker-wide-input");
@@ -29,7 +30,7 @@ export class AnnotateModal extends Modal {
 		new Setting(contentEl)
 			.addButton((button) =>
 				button
-					.setButtonText("Save")
+					.setButtonText(t("Save"))
 					.setCta()
 					.onClick(() => {
 						const text = this.text.trim();
@@ -37,7 +38,7 @@ export class AnnotateModal extends Modal {
 						this.close();
 					}),
 			)
-			.addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()));
+			.addButton((button) => button.setButtonText(t("Cancel")).onClick(() => this.close()));
 	}
 
 	onClose(): void {

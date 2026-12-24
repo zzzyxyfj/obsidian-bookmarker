@@ -78,6 +78,18 @@ class Setting {
 class PluginSettingTab {}
 class TextComponent {}
 class ButtonComponent {}
+class SecretComponent {
+	constructor(app, containerEl) {
+		this.app = app;
+		this.containerEl = containerEl;
+	}
+	setValue() {
+		return this;
+	}
+	onChange() {
+		return this;
+	}
+}
 class WorkspaceLeaf {}
 
 function debounce(fn) {
@@ -120,6 +132,7 @@ module.exports = {
 	PluginSettingTab,
 	TextComponent,
 	ButtonComponent,
+	SecretComponent,
 	WorkspaceLeaf,
 	debounce,
 	requestUrl,

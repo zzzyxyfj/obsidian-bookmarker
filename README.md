@@ -1,70 +1,91 @@
 # Bookmarker for Obsidian
 
-Save any web page into your Obsidian vault as a clean Markdown note, with a preview image, AI-proposed tags, and an AI-proposed destination folder. It works on desktop and mobile, keeps everything inside the vault, and runs no backend of its own.
+**简体中文** | [English](README_EN.md)
 
-The goal is a Raindrop-style bookmarking experience that lives entirely in plain Markdown files you own.
+把任意网页保存为 Obsidian 仓库中整洁的 Markdown 笔记，带预览图、AI 推荐的标签和 AI 推荐的目标文件夹。桌面端与移动端均可使用，所有数据都留在仓库内，不需要任何自建后端。
 
-![Board view: a card grid with covers, tags, and filters](docs/screenshots/board-view.png)
+目标是打造类似 Raindrop 的书签体验，而数据完全以你拥有的纯 Markdown 文件形式保存。
 
-## What's new
+![面板视图：带封面、标签和筛选器的卡片网格](docs/screenshots/board-view.png)
 
-**0.1.30.** The favicon-fallback and Wayback Machine snapshot settings now actually run (they existed in the UI before but were never wired up). Several correctness and privacy fixes: hidden bookmarks no longer leak into tag counts or the link picker, deduplicate no longer drops custom frontmatter or body content on merge, related-bookmarks mode now respects the active filters, and a cover's body embed is only ever touched when it is the plugin's own, never an unrelated image elsewhere in the note.
+## 关于本仓库
 
-**Bookmark bar.** A browser-style strip across the top of the workspace, above the ribbon and both sidebars. Starred bookmarks sit on it as one-click buttons with their favicons; each category becomes a button that drops down its links. Clicking one opens the site, Cmd/Ctrl-click opens the note instead, and the note you are working in stays fully visible the whole time. It is off by default: turn it on in Settings, then toggle it from the ribbon icon or the "Toggle bookmark bar" command, which takes a hotkey.
+本仓库是 [istefox/obsidian-bookmarker](https://github.com/istefox/obsidian-bookmarker) 的 fork，基于上游 `main` 分支修改而来。上游项目由 [Stefano Ferri（@istefox）](https://github.com/istefox) 创建并维护，采用 MIT 许可证开源——非常感谢原作者和所有贡献者，正是他们的工作让这个插件有了今天的样子。
 
-**Local cover images.** A card's cover can now be an image stored in your vault rather than a remote URL. Sites like Instagram rotate their thumbnail URLs, so a saved preview eventually stops loading; a vault image does not. Right-click a card to pick one with "Set cover from vault…", or use "Save cover to vault" to download the current preview into `_bookmarks/_assets/` once and keep it. The reference is stored as a wikilink, so renaming or moving the image never breaks the card. Refreshing a card also no longer wipes a cover when the page has since dropped its `og:image`.
+本仓库在保留上游全部功能的基础上，新增了以下内容：
 
-Deleting a bookmark now takes its downloaded cover with it, so `_bookmarks/_assets/` stops growing forever. Only images the plugin downloaded into that folder are ever removed, only when no other note still points at one, and they go to the trash like any other deleted file. An image you picked from elsewhere in your vault is yours and always survives the bookmark.
+- **中英文界面切换**：在 **设置 → Bookmarker → 通用 → 语言** 中可在 English 与 简体中文 之间切换，切换后设置页、命令面板、功能区提示、书签面板、书签栏、所有弹窗与提示消息都会立即切换语言。
+- **支持第三方大模型 API**：模型提供商新增「OpenAI 兼容 API（第三方）」，可接入 DeepSeek、OpenRouter、硅基流动（SiliconFlow）、月之暗面（Kimi）、智谱（GLM）、阿里云百炼（通义千问）、Groq、OpenCode、OpenCode Go、Command Code、Ollama、LM Studio 以及任意自定义 OpenAI 兼容端点；Claude 模式也支持填写自定义 API 基础 URL，用来接入兼容 Anthropic 协议的服务（如 DeepSeek `https://api.deepseek.com/anthropic`、OpenRouter `https://openrouter.ai/api`、OpenCode、Command Code）。
+- **OpenCode 与 Command Code**：在两种提供商模式下都内置了 OpenCode、OpenCode Go 和 Command Code 的预设。插件会自动为 `opencode.ai` 请求附加 `x-opencode-session` 会话请求头，为 `api.commandcode.ai` 请求附加 `CommandCode-Session-Id` 会话请求头；模型列表也会根据各家接口声明的能力自动过滤掉不适用于当前协议的模型。
+- **自定义第三方服务商**：在「从服务商快速填充」中选择「自定义服务商」，即可自由填写任意 OpenAI 兼容或 Anthropic 兼容的 API 基础 URL、API 密钥和模型 ID；模型选择与连接测试对这些自定义端点同样有效。
+- **API 密钥安全存储**：API 密钥与令牌不再以明文写入插件的 `data.json`，而是保存在 Obsidian 1.11.4+ 的密钥库（Keychain / `secretStorage`）中，由操作系统加密（Windows DPAPI、macOS 钥匙串、Linux libsecret/kwallet 或兼容的口令管理服务，移动端使用系统密钥库）。`data.json` 只保存所选密钥的 ID，因此同步 `.obsidian` 时不会再把密钥本身同步出去；旧版本留在 `data.json` 中的明文密钥会在首次加载时自动迁移到密钥库并清除原字段。
+- **选择模型**：在设置中点击「选择模型…」，会自动从服务商获取可用模型列表（OpenAI 兼容 `/models`、Anthropic `/v1/models`），并通过模糊搜索弹窗选择；也可以直接手动输入模型 ID。
+- **测试连接**：设置中提供「测试」按钮，向当前服务商发送一次最小请求，验证 Base URL、API 密钥和模型是否可用，并显示具体的成功或失败原因（含服务商返回的错误信息）。
+- **模型调用兜底**：AI 分类调用失败时会自动回退到离线启发式模式并给出提示，不影响书签保存流程。
 
-Full history in [CHANGELOG.md](CHANGELOG.md), or on the [releases page](https://github.com/istefox/obsidian-bookmarker/releases).
+除以上新增功能外，其余功能与文档均来自上游项目。如果你只需要原版插件，请前往 [istefox/obsidian-bookmarker](https://github.com/istefox/obsidian-bookmarker)（原版已在 Obsidian 社区插件市场上架）。
 
-## What it does
+**致谢**：感谢上游作者与所有贡献者。密钥库存储基于 Obsidian 官方 `SecretStorage` / `SecretComponent` API；OpenCode 与 Command Code 的接口地址和会话请求头细节参考了它们的官方文档以及开源项目 [patlux/pi-commandcode-provider](https://github.com/patlux/pi-commandcode-provider)、[thaolaptrinh/commandcode-api-proxy](https://github.com/thaolaptrinh/commandcode-api-proxy)。
 
-- **One-click capture.** Save the current browser tab through a small companion extension, or trigger a capture from inside Obsidian. On iOS/iPad the same path works from the Share Sheet via an Apple Shortcut.
-- **AI tags and folder.** A Claude classifier reads the page and proposes tags plus a destination subfolder, reusing the tags and folders already in your vault instead of inventing a fresh taxonomy. An offline heuristic mode is available with no API key.
-- **Review before saving.** A review window lets you edit the title, tags, and destination folder before the note is written. Turn it off for a silent one-click save.
-- **Preview images.** Bookmarker extracts the page's Open Graph, Twitter, and JSON-LD image, falls back to a Microlink screenshot when a page exposes none, and can serve images through the wsrv.nl cache/proxy. A cover picker in the review window lets you choose among candidates or paste a custom image URL.
-- **Duplicate awareness.** Before saving it checks whether the URL is already bookmarked: an exact match is blocked, a same-page-different-tracking match is flagged, and other pages from the same domain raise a quiet notice with a link to them.
-- **Type detection and favorites.** Each bookmark is tagged as an article, video, image, document, audio, or link, and can be starred with one click on its card, no need to open the note.
-- **Broken-link checker.** An on-demand command tests every saved URL and flags dead ones in frontmatter. It is deliberately conservative: only a 404/410 or a network failure counts as broken, so anti-bot 403/429 and 5xx responses are left alone.
-- **Organize.** Bulk tidying for a collection that has grown messy: deduplicate notes that point to the same URL, re-tag in batches, move misfiled bookmarks to a better folder, and remediate dead links by archiving, moving, or marking them. Every operation previews its changes and applies only what you approve.
-- **Import.** Pull your whole Raindrop library straight from the Raindrop API, covers and collections included, with a token set in settings. You can also bring in a Pocket, Raindrop, or browser HTML export, or a Raindrop CSV.
-- **Bookmark bar.** An optional horizontal bar pinned above the workspace, in the spirit of a browser's bookmark bar: starred bookmarks as favicon buttons, then a dropdown per category. It shrinks the workspace rather than covering it, so the note you are reading stays visible. Off by default; toggle it from the ribbon icon or a hotkey.
-- **Insert bookmark link.** A command that fuzzy-searches your saved bookmarks and drops a wiki-link to the one you pick at the cursor, in whatever note you're currently editing.
+## 更新内容
 
-Several helpers degrade gracefully and stay out of the way: a favicon fallback service, an optional Wayback Machine snapshot, and the image proxy can each be turned off.
+**0.1.30。** 网站图标兜底和 Wayback Machine 快照设置现在真正生效了（此前只存在于界面中但未接入）。此外修复了若干正确性与隐私问题：隐藏的书签不再泄漏到标签计数或链接选择器中；去重合并时不再丢失自定义 frontmatter 或正文内容；相关书签模式现在会遵守当前筛选条件；只有封面正文嵌入确实属于插件自己写入时才会被修改，不会误改笔记中其它无关图片。
 
-## Board view
+**书签栏。** 工作区顶部、功能区和两侧边栏上方的浏览器风格横条。收藏的书签以带网站图标的一键按钮显示；每个分类是一个可下拉展开其链接的按钮。点击打开网站，Cmd/Ctrl+点击打开笔记，而你正在编辑的笔记始终完整可见。默认关闭：在设置中开启后，可通过功能区图标或「切换书签栏」命令（可设置快捷键）来开关。
 
-Opening the board lands you on a **Categories** screen first: a tile per subfolder, each showing an icon and a bookmark count, with an always-last "Uncategorized" tile for root-level bookmarks. Click a tile to drill into a card grid scoped to that category, click "▦ All cards" to see everything at once, or type in the search box to jump straight into a global card search. Each category tile has an edit affordance to give it a custom accent color and icon (emoji or a searchable Lucide icon picker).
+**本地封面图片。** 卡片的封面现在可以是保存在仓库中的图片，而不是远程 URL。像 Instagram 这类站点会轮换缩略图 URL，保存的预览迟早会失效，而仓库内的图片不会。右键卡片选择「从仓库选择封面…」，或用「保存封面到仓库」把当前预览下载到 `_bookmarks/_assets/` 长期保存。引用以 wikilink 形式保存，重命名或移动图片都不会破坏卡片。刷新卡片时，如果页面已不再提供 `og:image`，也不会清空已有封面。
 
-Inside the card grid:
+删除书签时现在会一并清理它下载的封面，`_bookmarks/_assets/` 不会再无限增长。只有插件自己下载到该文件夹、且没有任何其他笔记再引用的图片才会被移除，并且和普通删除一样进入回收站；你从仓库其它位置选用的图片永远属于你，不会随书签删除。
 
-- **Filters**: tag panel (collapsible, frequency- or A–Z-sorted, with its own search box), folder and type dropdowns, a domain chip, and Favorites/Broken/Hidden toggle chips. A scope selector lets you search within the current category or across all bookmarks.
-- **Card size, sort order, and title source** (frontmatter title vs. file name) are controlled from the board toolbar.
-- **Selection**: every card has a checkbox, with Select all/none in the toolbar. A selection feeds the two AI Organize commands, a "Delete broken" bulk action, and a "Hide selected" bulk action; with nothing selected, those commands fall back to whatever the current filters show.
-- **Right-click a card** for: open URL, show related bookmarks (ranked by shared tags, domain, and type), refresh the card (re-fetch the page, re-classify tags and folder, re-pick a cover, then reopen the review window with the update pre-filled), set the cover from a vault image, save the current cover into the vault, remove the cover, move to another category, add a dated note, regenerate tags, hide/unhide, or delete (moves to system trash, recoverable).
-- **Local covers**: a cover can be an image stored in your vault instead of a remote URL. Pick one with "Set cover from vault…", or use "Save cover to vault" to download the current preview into `_bookmarks/_assets/` once and keep it forever — useful for sites like Instagram whose image URLs rotate and break. The reference is stored as a wikilink, so renaming or moving the image never breaks the card. The same picker is available in the review window during capture.
-- **Hidden bookmarks** can be locked behind a password (set in Settings): once locked, revealing hidden cards in a board session asks for the password first.
-- **Tag management**: editing a tag from the tag panel lets you rename it everywhere (case-insensitive merge) or delete it from every bookmark that carries it, vault-wide.
-- The board refreshes itself automatically as files change, created, or renamed, no manual reload needed.
+完整历史见 [CHANGELOG.md](CHANGELOG.md) 或[上游发布页](https://github.com/istefox/obsidian-bookmarker/releases)。
 
-## Bookmark bar
+## 功能特性
 
-The board is a full tab, which is the wrong shape when you only want to jump to a link without losing sight of the note you're writing. The bookmark bar covers that: a thin horizontal strip inserted above the workspace, spanning the full window width above the ribbon and both sidebars. It shrinks the area below rather than floating over it, so nothing is covered.
+- **一键收藏。** 通过小巧的配套浏览器扩展保存当前标签页，也可以在 Obsidian 内直接发起收藏。在 iOS/iPad 上还可以通过「分享」面板的快捷指令完成同样的操作。
+- **AI 推荐标签与文件夹。** AI 分类器（默认 Claude，或任意 OpenAI 兼容的第三方服务商）读取页面并推荐标签与目标子文件夹，优先复用仓库中已有的标签和文件夹，而不是凭空发明新的分类体系。也提供无需 API 密钥的离线启发式模式。
+- **保存前确认。** 写入笔记前可在确认窗口中编辑标题、标签和目标文件夹；关闭后即可一键静默保存。
+- **预览图片。** 从页面的 Open Graph、Twitter 和 JSON-LD 中提取图片，页面没有图片时回退到 Microlink 截图，并可通过 wsrv.nl 缓存/代理提供图片。确认窗口的封面选择器支持在候选图片中挑选或粘贴自定义图片 URL。
+- **重复检测。** 保存前检查 URL 是否已被收藏：完全相同的 URL 会直接拦截；同一页面但带不同跟踪参数的 URL 会给出提示；同一域名下的其它页面会以低调提示的方式告知你，并提供查看链接。
+- **类型识别与收藏夹。** 每个书签会标记为文章、视频、图片、文档、音频或链接，并可在卡片上一键加星，无需打开笔记。
+- **失效链接检查。** 按需运行命令检查所有已保存的 URL，并在 frontmatter 中标记失效项。判定策略刻意保持保守：只有 404/410 或网络失败才算失效，反爬导致的 403/429 和 5xx 不会被误判。
+- **整理。** 对凌乱的书签进行批量整理：合并指向同一 URL 的笔记并去重、批量重新打标签、把放错位置的书签移入更合适的文件夹，以及通过归档、移动或标记来处理失效链接。每项操作都会先预览改动，只应用你确认的部分。
+- **导入。** 通过 Raindrop API 导入整个 Raindrop 书签库（包含封面和收藏夹），只需在设置中填写令牌；也可以导入 Pocket、Raindrop、浏览器的 HTML 导出文件或 Raindrop CSV。
+- **书签栏。** 可选的、固定在工作区上方的浏览器风格书签栏：收藏的书签以网站图标按钮显示，随后是各分类下拉菜单。它压缩工作区高度而不是覆盖内容，因此正在阅读的笔记始终可见。默认关闭，可通过功能区图标或快捷键开关。
+- **插入书签链接。** 一个命令，通过模糊搜索已保存的书签，并在光标处把你选中的 wiki 链接插入当前正在编辑的笔记。
 
-Turn it on under **Settings → Bookmark bar**, then toggle it with the ribbon icon or the **Toggle bookmark bar** command, which accepts a hotkey. It is off by default.
+若干辅助功能会优雅降级且不打扰你：网站图标兜底服务、可选的 Wayback Machine 快照以及图片代理都可以单独关闭。
 
-- **Starred bookmarks** come first, each as a favicon plus title. The count is configurable (4–30). A bookmark with no usable favicon falls back to a link glyph.
-- **Categories** follow, one button each, in the same order as the board's tiles and wearing the same accent color and icon. Clicking one opens a dropdown of that category's bookmarks; past 40 it offers "Open in board" instead.
-- **Click** opens the site in your browser, **Cmd/Ctrl-click** opens the bookmark note, **right-click** a starred item for open URL / open note / unstar.
-- The bar tracks the vault live: star a card on the board and it appears here without a reload; rename a category folder and its button follows.
+## 面板视图
 
-It works on desktop and mobile. Two limitations worth knowing: popout windows get no bar, and hidden bookmarks never appear on it.
+打开面板后首先进入**分类**页：每个子文件夹对应一个磁贴，显示图标和书签数量；根目录下的书签固定放在最后的「未分类」磁贴中。点击磁贴可进入该分类的卡片网格；点击「▦ 全部卡片」一次查看所有书签；也可以在搜索框输入内容直接进行全局卡片搜索。每个分类磁贴都带有编辑入口，可为其设置自定义强调色和图标（emoji 或可搜索的 Lucide 图标选择器）。
 
-## How a note looks
+卡片网格内：
 
-Every bookmark is a Markdown file with YAML frontmatter and an optional preview card:
+- **筛选**：可折叠的标签面板（按使用频率或 A–Z 排序，自带搜索框）、文件夹与类型下拉框、域名芯片，以及收藏 / 失效 / 隐藏切换芯片。范围选择器可以限定在当前分类内搜索，也可以搜索全部书签。
+- **卡片大小、排序方式和标题来源**（frontmatter 标题还是文件名）都在面板工具栏中控制。
+- **选择**：每张卡片都有复选框，工具栏提供「全选 / 取消全选」。选中的卡片可供两个 AI 整理命令、「删除失效书签」批量操作和「隐藏所选」批量操作使用；没有选中任何卡片时，这些命令会作用于当前筛选条件显示的结果。
+- **右键卡片**可执行：打开网址、显示相关书签（按共享标签、域名和类型排序）、刷新卡片（重新抓取页面、重新分类标签与文件夹、重新挑选封面，然后打开预填了更新内容的确认窗口）、从仓库选择封面、把当前封面保存到仓库、移除封面、移动到其它分类、添加带日期的笔记、重新生成标签、隐藏/取消隐藏、删除（移入系统回收站，可恢复）。
+- **本地封面**：封面可以是保存在仓库中的图片而不是远程 URL。通过「从仓库选择封面…」挑选，或用「保存封面到仓库」把当前预览下载到 `_bookmarks/_assets/` 长期保存——适用于 Instagram 这类图片 URL 会轮换失效的站点。引用以 wikilink 形式保存，重命名或移动图片都不会破坏卡片。收藏时的确认窗口中也提供同一个选择器。
+- **隐藏书签**可设置密码保护（在设置中设置）：锁定后，在面板会话中显示隐藏卡片前需要先输入密码。
+- **标签管理**：在标签面板中编辑标签，可以全局重命名（不区分大小写合并）或从所有书签中删除该标签。
+- 文件发生变化、新建或重命名时，面板会自动刷新，无需手动重载。
+
+## 书签栏
+
+面板是一个完整的标签页，当你只想快速打开链接、又不想失去正在写的笔记时并不方便。书签栏正是为此设计的：一条横跨窗口顶部、位于功能区和两侧边栏上方的细横条。它压缩下方区域的高度而不是悬浮覆盖，因此不会遮挡内容。
+
+在 **设置 → 书签栏** 中开启后，通过功能区图标或 **切换书签栏** 命令（支持快捷键）来开关。默认关闭。
+
+- **收藏的书签**排在最前，每个显示网站图标和标题。显示数量可配置（4–30）。没有可用网站图标的书签会回退为链接图标。
+- **分类**紧随其后，每个分类一个按钮，顺序与面板分类磁贴一致，并使用相同的强调色和图标。点击后打开该分类的书签下拉菜单；超过 40 个时改为提供「在面板中打开」。
+- **点击**在浏览器中打开网站，**Cmd/Ctrl+点击**打开书签笔记，**右键**收藏项可打开网址 / 打开笔记 / 取消收藏。
+- 书签栏实时跟踪仓库变化：在面板上给卡片加星后无需刷新就会出现在栏上；重命名分类文件夹后按钮也会跟着更新。
+
+桌面端与移动端均可用。有两点限制：弹出窗口中没有书签栏；隐藏的书签永远不会出现在书签栏上。
+
+## 笔记格式
+
+每个书签都是一个带 YAML frontmatter 和可选预览卡片的 Markdown 文件：
 
 ```markdown
 ---
@@ -98,10 +119,9 @@ aspectRatio: 1.91
 [example.com](https://example.com/article)
 ```
 
-The fallback link at the bottom works even without a preview plugin installed.
+即使没有安装预览插件，底部的备用链接也能正常使用。
 
-When the cover is a vault image, `image` holds a wikilink instead of a URL and the body
-uses a native embed, so it renders without any preview plugin at all:
+当封面是仓库内的图片时，`image` 保存的是 wikilink 而不是 URL，正文使用原生嵌入，因此完全不依赖预览插件也能渲染：
 
 ```markdown
 image: "[[_bookmarks/_assets/The article title.png]]"
@@ -113,89 +133,90 @@ image: "[[_bookmarks/_assets/The article title.png]]"
 ![[_bookmarks/_assets/The article title.png]]
 ```
 
-## Requirements
+## 环境要求
 
-- Obsidian 1.7.2 or newer, desktop or mobile.
-- An Anthropic API key for the Claude classifier. This is optional: the heuristic mode classifies offline with no key.
-- The [obsidian-link-embed](https://github.com/Seraphli/obsidian-link-embed) community plugin to render preview cards. Without it the note still saves, showing the raw embed block and the fallback link. The plugin settings include an install button for it.
+- Obsidian 1.11.4 或更新版本（桌面端或移动端）。密钥库（Keychain）安全存储需要 1.11.4+。
+- AI 分类器所需的 API 密钥：默认使用 Anthropic（Claude），也可以使用任意 OpenAI 兼容或 Anthropic 兼容的第三方服务商。此项可选：启发式模式离线运行、无需密钥；本地 Ollama / LM Studio 同样无需密钥。
+- 用于渲染预览卡片的 [obsidian-link-embed](https://github.com/Seraphli/obsidian-link-embed) 社区插件。未安装时笔记仍会正常保存，只是显示原始 embed 代码块和备用链接。插件设置中提供了安装按钮。
 
-## Install
+## 安装
 
-From inside Obsidian: open Settings, go to Community plugins, Browse, search for "Bookmarker", and install. Then enable it.
+原版插件可在 Obsidian 社区插件市场直接安装：打开 设置 → 第三方插件 → 浏览，搜索「Bookmarker」安装并启用。要使用本仓库的新增功能，请安装本仓库的构建产物：
 
-To install manually instead:
+1. 获取 `main.js`、`manifest.json` 和 `styles.css`：可在本仓库的 Release 下载，或在仓库目录执行 `npm install && npm run build` 后，取根目录生成的 `main.js` 以及现有的 `manifest.json`、`styles.css`。
+2. 复制到 `<你的仓库>/.obsidian/plugins/bookmarker/`。
+3. 在「第三方插件」中启用 Bookmarker，然后重新加载。
 
-1. Download `main.js`, `manifest.json`, and `styles.css` from a [release](https://github.com/istefox/obsidian-bookmarker/releases).
-2. Copy them into `<your vault>/.obsidian/plugins/bookmarker/`.
-3. Enable Bookmarker in Community plugins, then reload.
+### 浏览器扩展（桌面端一键收藏）
 
-### Browser extension (desktop one-click)
+可从 [Chrome 应用商店](https://chromewebstore.google.com/detail/gmpfgkokpoblhaajglclanlmfnldoiee) 安装（Chrome、Edge、Brave、Arc）。点击任意页面上的工具栏按钮，Obsidian 就会保存该书签。
 
-Install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/gmpfgkokpoblhaajglclanlmfnldoiee) (Chrome, Edge, Brave, Arc). Click its toolbar button on any page and Obsidian saves the bookmark.
+`extension/` 目录中也包含其源码。开发时以未打包方式运行：Chrome 打开 `chrome://extensions` → 开发者模式 → 加载已解压的扩展程序 → 选择 `extension/`。按钮会打开 `obsidian://bookmark?url=<当前标签页>`，把 URL 交给插件处理。详见 `extension/README.md`。
 
-The `extension/` folder also holds the source. To run it unpacked for development: Chrome `chrome://extensions` → Developer mode → Load unpacked → select `extension/`. The button opens `obsidian://bookmark?url=<current tab>`, which hands the URL to the plugin. See `extension/README.md` for details.
+### 移动端（iOS/iPad）
 
-### Mobile (iOS/iPad)
+无需扩展。在「分享」面板中创建一个 Apple 快捷指令，打开 `obsidian://bookmark?url=` 后接共享的 URL，插件会处理剩余工作。
 
-No extension is needed. Make an Apple Shortcut on the Share Sheet that opens `obsidian://bookmark?url=` followed by the shared URL. The plugin handles the rest.
+## 使用
 
-## Usage
+命令面板中可用的命令：
 
-Commands available from the command palette:
+- **收藏网址**：打开收藏窗口；如果剪贴板中有链接会自动预填。
+- **打开书签面板**：也可通过功能区图标打开，进入分类视图。
+- **检查失效链接**：扫描所有已保存的书签并标记失效 URL。
+- **导入书签…**：打开 HTML 或 CSV 文件的导入窗口。
+- **从 Raindrop 导入**：通过 API 拉取 Raindrop 账号中的全部书签，包含封面和收藏夹，需先在设置中填写令牌。
+- **插入书签链接**：模糊搜索已保存的书签，并在光标处插入选中书签的 wiki 链接。
 
-- **Bookmark a URL**: opens the capture window, prefilled if your clipboard holds a link.
-- **Open bookmarks board**: also available from the ribbon icon. Opens the Categories view.
-- **Check for broken links**: scans every saved bookmark and flags dead URLs.
-- **Import bookmarks…**: opens the import window for an HTML or CSV file.
-- **Import from Raindrop**: pulls every bookmark from your Raindrop account through the API, with covers and collections. Set the token in settings first.
-- **Insert bookmark link**: fuzzy-search your saved bookmarks and insert a wiki-link to the one you pick at the cursor.
+### 从 Raindrop 导入
 
-### Importing from Raindrop
+1. 在 raindrop.io 获取测试令牌：**Settings → Integrations → For Developers**，然后新建一个应用并复制其测试令牌。
+2. 在 Obsidian 中打开 **设置 → Bookmarker → 导入**，把令牌粘贴到 **Raindrop API 令牌**（保存在 Obsidian 密钥库中），点击 **测试** 确认可用。
+3. 打开命令面板（Cmd/Ctrl+P），运行 **从 Raindrop 导入**。
 
-1. Get a test token from raindrop.io: **Settings → Integrations → For Developers**, then create a new app and copy its test token.
-2. In Obsidian, go to **Settings → Bookmarker → Import**, paste the token into **Raindrop API token**, and click **Test** to confirm it works.
-3. Open the command palette (Cmd/Ctrl+P) and run **Import from Raindrop**.
+就是这样，无需先打开面板。导入会把 Raindrop 账号中的所有书签（含封面和收藏夹）写入根文件夹下的笔记。
 
-That's it, no need to open the board first. The import pulls every bookmark from your Raindrop account, covers and collections included, and writes them as notes under your root folder.
+### 整理
 
-### Organize
+四个命令用于整理变得凌乱的书签集合。每个命令都会先扫描并显示确认窗口，每项建议改动都有复选框，只应用你保留勾选的改动。
 
-Four commands tidy a collection that has grown messy. Each one scans, shows a review window where every proposed change has a checkbox, and applies only what you keep checked.
+- **去重书签**：把指向同一 URL 的笔记分组（忽略跟踪参数、`www.` 和末尾斜杠），保留每组中内容最丰富的一条，把其它笔记的标签、笔记正文和收藏标记合并进去，然后删除你确认的重复项。
+- **批量重新标记所选书签**：重新运行分类器并替换标签，同时显示旧标签集和新标签集。
+- **为所选书签建议移动文件夹**：为看起来放错位置的笔记建议更合适的子文件夹，并移动你确认的部分。
+- **清理失效链接**：找出失效 URL，并为每一项提供修复方式：替换为 Wayback Machine 快照、移动到 `_broken` 文件夹，或标记 `broken` 字段并加上 `#broken` 标签。不会删除任何内容。
 
-- **Deduplicate bookmarks**: groups notes that point to the same URL (ignoring trackers, `www.`, and trailing slashes), keeps the richest note in each group, merges the others' tags, notes, and favorite flag into it, then deletes the duplicates you confirm.
-- **Bulk re-tag selected bookmarks**: re-runs the classifier and replaces tags, showing the old set next to the new one.
-- **Suggest folder moves for selected bookmarks**: proposes a better subfolder for notes that look misfiled and moves the ones you approve.
-- **Clean up broken links**: finds dead URLs and offers a per-item fix: swap in a Wayback Machine snapshot, move the note to a `_broken` folder, or mark it with a `broken` flag and a `#broken` tag. Nothing is deleted.
+两个 AI 命令作用于你在面板上勾选的卡片（每张卡片都有选择复选框，工具栏提供「全选 / 取消全选」）。没有选中任何卡片时，它们会作用于当前筛选条件下可见的卡片。批量上限用于限制单次运行规模；再次运行可继续处理。
 
-The two AI commands work on the cards you tick on the board (each card has a selection checkbox, with Select all / Select none in the toolbar). With nothing selected they fall back to the cards currently visible under your filters. A batch cap keeps a single run bounded; re-run to continue.
+## 设置
 
-## Settings
+设置页涵盖：界面语言（English / 简体中文）；AI 提供商（Claude / OpenAI 兼容 / 启发式，API 基础 URL、密钥库中的 API 密钥、模型选择器、连接测试、服务商快速填充预设）；仓库布局（根文件夹、保存前是否确认）；书签栏（是否显示、显示多少个收藏书签）；预览行为（图片代理、截图兜底）；免费服务层（网站图标兜底、Wayback 快照）；分类行为（允许新标签、允许新文件夹、重复与同域名提示、最大标签数、摘要长度）；整理命令（批量上限、失效链接文件夹、默认失效链接修复方式）；Raindrop 导入的 API 令牌；以及面板「隐藏卡片」的锁定密码。AI 提供商和 Raindrop 令牌旁都有 **测试** 按钮用来检查配置是否可用。
 
-The settings tab covers the classifier (mode, model, API key), the vault layout (root folder, review before saving), the bookmark bar (show it, how many starred bookmarks it holds), preview behavior (image proxy, screenshot fallback), the free service layers (favicon, Wayback), classification behavior (allow new tags, allow new folders, duplicate and same-domain warnings, max tags, excerpt length), the Organize commands (batch cap, broken-link folder, default broken-link remediation), a Raindrop API token for the Raindrop import, and a password for the board's Hidden-cards lock. The API key and token fields each have a Test button to check they work.
+卡片大小、排序方式、标题来源以及每个分类的颜色/图标样式位于面板工具栏中，而不在此设置页里，因为它们属于面板查看偏好而非插件配置。
 
-Card size, sort order, title source, and per-category color/icon styling live on the board toolbar itself rather than in this tab, since they're board-viewing preferences rather than plugin configuration.
+## 隐私
 
-## Privacy
+- API 密钥和令牌保存在 Obsidian 的密钥库（Keychain / 安全存储）中，而不是插件的 `data.json` 里；`data.json` 只记录所选密钥的 ID。桌面端由操作系统提供加密（Windows DPAPI、macOS 钥匙串、Linux libsecret/kwallet 或兼容的口令管理服务），移动端使用系统密钥库。如果系统无法提供加密存储，Obsidian 会在 **设置 → 密钥库** 中显示警告。同步 `.obsidian` 文件夹时只会同步密钥 ID，不会同步密钥值。
+- 旧版本曾把密钥以明文保存在 `data.json`；升级到本版本后首次加载会自动把它们迁移到密钥库并清除 `data.json` 中的明文字段。但同步历史、备份文件或旧电脑上可能仍留有明文副本，如有疑虑请到各服务商后台轮换密钥。
+- AI 分类器会把页面标题、描述和一段正文摘录发送给你配置的服务商（默认 Anthropic，或你设置的 OpenAI 兼容 / Anthropic 兼容端点）。想保持完全离线请使用启发式模式。
+- 图片代理（wsrv.nl）和截图兜底（Microlink）会看到你保存的图片和页面 URL。两者都是可选的，可在设置中关闭。
+- 隐藏卡片的密码是以哈希形式保存的软锁定，用于防止书签在面板上被随意看到，并非加密：隐藏的笔记在磁盘上仍是可读的普通 Markdown 文件。
 
-- The Anthropic API key is stored in plaintext in `.obsidian/plugins/bookmarker/data.json`. If you sync your `.obsidian` folder, the key syncs with it. Exclude that file from sync.
-- The Claude classifier sends the page title, description, and a text excerpt to the Anthropic API. Use the heuristic mode to keep everything offline.
-- The image proxy (wsrv.nl) and the screenshot fallback (Microlink) see the image and page URLs you save. Both are optional and can be turned off in settings.
-- The Hidden-cards password is a soft lock stored as a hash, meant to keep bookmarks out of casual view on the board. It is not encryption: hidden notes remain readable as plain Markdown files on disk.
+## 实现方式
 
-## How it is built
+采集管线为：校验 URL → 用 Obsidian 的 `requestUrl` 抓取 HTML → 用 `DOMParser` 提取元数据 → 解析预览图片 → 分类 → 可选确认 → 把笔记写入选定的子文件夹。所有网络和文件访问都通过 Obsidian API 完成，因此插件保持移动端安全，不依赖任何仅限 Node 的模块。分类器是可替换接口，包含 Claude（Anthropic Messages API）、OpenAI 兼容和启发式三种实现。`docs/architecture/` 中的 ADR-001 记录了“一键采集”的设计。
 
-The capture pipeline is: validate the URL, fetch the HTML with Obsidian's `requestUrl`, extract metadata with `DOMParser`, resolve a preview image, classify, optionally review, then write the note into the chosen subfolder. All network and file access goes through the Obsidian API so the plugin stays mobile-safe, with no Node-only modules. The classifier is a swappable interface with Claude and heuristic implementations. ADR-001 in `docs/architecture/` records the one-click capture design.
-
-## Development
+## 开发
 
 ```bash
 npm install
-npm run dev     # esbuild watch
-npm run build   # type-check + production bundle
+npm run dev     # esbuild 监听重建
+npm run build   # 类型检查 + 生产构建
 ```
 
-Type-check on its own: `npx tsc -noEmit -skipLibCheck`.
+仅做类型检查：`npx tsc -noEmit -skipLibCheck`。
 
-## License
+单元测试位于 `test/`（包含 i18n 文案完整性检查、分类器请求/解析测试和密钥库迁移测试）。在 Windows 上 `npm test` 脚本使用了 POSIX 风格的环境变量写法，建议在 Git Bash 中运行。
 
-MIT. See [LICENSE](LICENSE).
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。

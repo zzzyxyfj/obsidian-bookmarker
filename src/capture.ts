@@ -11,6 +11,7 @@ import { readTaxonomy } from "./taxonomy";
 import { ReviewModal } from "./review-modal";
 import { countSameDomain, findDuplicate } from "./duplicates";
 import { BookmarkDraft, Taxonomy } from "./types";
+import { t } from "./i18n";
 
 /**
  * Capture pipeline: fetch → parse metadata → read taxonomy → classify (tags +
@@ -28,12 +29,12 @@ export async function captureBookmark(
 		: null;
 	// Identical URL: never duplicate — open the existing note and stop.
 	if (duplicate?.exact) {
-		new Notice(`Already bookmarked: ${duplicate.file.basename}`);
+		new Notice(t("Already bookmarked: {name}", { name: duplicate.file.basename }));
 		await app.workspace.getLeaf(false).openFile(duplicate.file);
 		return;
 	}
 
-	const progress = new Notice(`Bookmarking ${url}…`, 0);
+	const progress = new Notice(t("Bookmarking {url}…", { url }), 0);
 	try {
 		const html = await fetchHtml(url);
 		const metadata = parseMetadata(html, url, settings.excerptLength);
@@ -98,7 +99,7 @@ export async function captureBookmark(
 
 		const notePath = await writeBookmarkNote(app, settings, finalDraft);
 		if (settings.enableWaybackArchive) triggerWaybackSnapshot(url);
-		new Notice(`Bookmark saved: ${notePath}`);
+		new Notice(t("Bookmark saved: {path}", { path: notePath }));
 
 		const file = app.vault.getAbstractFileByPath(notePath);
 		if (file instanceof TFile) {
@@ -107,7 +108,7 @@ export async function captureBookmark(
 	} catch (error) {
 		progress.hide();
 		const message = error instanceof Error ? error.message : String(error);
-		new Notice(`Bookmark failed: ${message}`);
+		new Notice(t("Bookmark failed: {message}", { message }));
 	}
 }
 

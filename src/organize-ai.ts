@@ -8,6 +8,7 @@ import { ClassificationResult } from "./types";
 import { OrganizeModal, OrganizeRow, OrganizeSelection } from "./organize-modal";
 import { bookmarkNoteFiles } from "./organize-scan";
 import { normalizeTags } from "./tags";
+import { t } from "./i18n";
 
 interface Candidate {
 	file: TFile;
@@ -25,8 +26,8 @@ export async function bulkRetagBookmarks(plugin: BookmarkerPlugin): Promise<void
 	const byId = new Map<string, Candidate>();
 	const rows: OrganizeRow[] = candidates.map((c) => {
 		byId.set(c.file.path, c);
-		const before = c.currentTags.join(", ") || "(none)";
-		const after = c.classification.tags.join(", ") || "(none)";
+		const before = c.currentTags.join(", ") || t("(none)");
+		const after = c.classification.tags.join(", ") || t("(none)");
 		return {
 			id: c.file.path,
 			label: c.title,
@@ -36,10 +37,13 @@ export async function bulkRetagBookmarks(plugin: BookmarkerPlugin): Promise<void
 	});
 
 	new OrganizeModal(plugin.app, {
-		title: "Bulk re-tag bookmarks",
-		intro: `${rows.length} bookmark(s). Checked items have their tags replaced with the proposal.`,
+		title: t("Bulk re-tag bookmarks"),
+		intro: t(
+			"{count} bookmark(s). Checked items have their tags replaced with the proposal.",
+			{ count: rows.length },
+		),
 		rows,
-		applyLabel: "Re-tag",
+		applyLabel: t("Re-tag"),
 		onApply: (selected) => applyRetag(plugin.app, byId, selected),
 	}).open();
 }
@@ -54,15 +58,15 @@ export async function suggestFolderMoves(plugin: BookmarkerPlugin): Promise<void
 		(c) => sanitizeFolderPath(c.classification.folder) !== sanitizeFolderPath(c.currentFolder),
 	);
 	if (moves.length === 0) {
-		new Notice("Bookmarker: no folder changes suggested.");
+		new Notice(t("Bookmarker: no folder changes suggested."));
 		return;
 	}
 
 	const byId = new Map<string, Candidate>();
 	const rows: OrganizeRow[] = moves.map((c) => {
 		byId.set(c.file.path, c);
-		const from = c.currentFolder || "(root)";
-		const to = c.classification.folder || "(root)";
+		const from = c.currentFolder || t("(root)");
+		const to = c.classification.folder || t("(root)");
 		return {
 			id: c.file.path,
 			label: c.title,
@@ -72,10 +76,13 @@ export async function suggestFolderMoves(plugin: BookmarkerPlugin): Promise<void
 	});
 
 	new OrganizeModal(plugin.app, {
-		title: "Suggest folder moves",
-		intro: `${rows.length} bookmark(s) look misfiled. Checked items move to the suggested subfolder.`,
+		title: t("Suggest folder moves"),
+		intro: t(
+			"{count} bookmark(s) look misfiled. Checked items move to the suggested subfolder.",
+			{ count: rows.length },
+		),
 		rows,
-		applyLabel: "Move",
+		applyLabel: t("Move"),
 		onApply: (selected) => applyMoves(plugin, byId, selected),
 	}).open();
 }
@@ -154,7 +161,7 @@ async function classifyCandidates(
 	const { app, settings } = plugin;
 	const files = resolveCandidateFiles(plugin);
 	if (files.length === 0) {
-		new Notice("Bookmarker: no bookmarks to organize.");
+		new Notice(t("Bookmarker: no bookmarks to organize."));
 		return null;
 	}
 
@@ -166,11 +173,11 @@ async function classifyCandidates(
 	const taxonomy = readTaxonomy(app, settings.rootFolder, settings.brokenFolderName);
 	const root = normalizePath(settings.rootFolder);
 	const prefix = `${root}/`;
-	const notice = new Notice("Classifying…", 0);
+	const notice = new Notice(t("Classifying…"), 0);
 	const out: Candidate[] = [];
 	try {
 		for (let i = 0; i < capped.length; i++) {
-			notice.setMessage(`Classifying ${i + 1}/${capped.length}…`);
+			notice.setMessage(t("Classifying {done}/{total}…", { done: i + 1, total: capped.length }));
 			const file = capped[i];
 			const fm = app.metadataCache.getFileCache(file)?.frontmatter ?? {};
 			const url = asString(fm.url);
@@ -197,7 +204,7 @@ async function classifyCandidates(
 	} catch (error) {
 		notice.hide();
 		const msg = error instanceof Error ? error.message : String(error);
-		new Notice(`Bookmarker: classify failed (${msg}).`);
+		new Notice(t("Bookmarker: classify failed ({msg}).", { msg }));
 		return null;
 	}
 	notice.hide();
@@ -207,8 +214,10 @@ async function classifyCandidates(
 	const remaining = files.length - processedSoFar;
 	if (remaining > 0) {
 		new Notice(
-			`Bookmarker: processed ${processedSoFar} of ${files.length} (batch cap reached); ` +
-				`re-run to continue with the remaining ${remaining}.`,
+			t(
+				"Bookmarker: processed {done} of {total} (batch cap reached); re-run to continue with the remaining {remaining}.",
+				{ done: processedSoFar, total: files.length, remaining },
+			),
 		);
 	}
 	return out;
@@ -268,8 +277,8 @@ async function applyRetag(
 			console.warn(`[bookmarker] re-tag failed for ${c.file.path}:`, error);
 		}
 	}
-	const tail = failed ? `, ${failed} failed` : "";
-	new Notice(`Bookmarker: re-tagged ${count} bookmark(s)${tail}.`);
+	const tail = failed ? t(", {failed} failed", { failed }) : "";
+	new Notice(t("Bookmarker: re-tagged {count} bookmark(s){tail}.", { count, tail }));
 }
 
 async function applyMoves(
@@ -302,8 +311,8 @@ async function applyMoves(
 			console.warn(`[bookmarker] move failed for ${c.file.path}:`, error);
 		}
 	}
-	const tail = failed ? `, ${failed} failed` : "";
-	new Notice(`Bookmarker: moved ${count} bookmark(s)${tail}.`);
+	const tail = failed ? t(", {failed} failed", { failed }) : "";
+	new Notice(t("Bookmarker: moved {count} bookmark(s){tail}.", { count, tail }));
 }
 
 function asString(value: unknown): string {

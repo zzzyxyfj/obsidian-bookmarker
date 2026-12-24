@@ -1,4 +1,5 @@
 import { App, Modal, Setting } from "obsidian";
+import { t } from "./i18n";
 
 /**
  * Review window for re-proposed tags: shows the AI suggestion as removable chips
@@ -19,14 +20,14 @@ export class RegenerateTagsModal extends Modal {
 
 	onOpen(): void {
 		const { contentEl } = this;
-		contentEl.createEl("h2", { text: "Regenerate tags" });
+		contentEl.createEl("h2", { text: t("Regenerate tags") });
 		contentEl.createEl("p", { cls: "bookmarker-domain-notice", text: this.title });
 
-		const tagsSetting = new Setting(contentEl).setName("Tags");
+		const tagsSetting = new Setting(contentEl).setName(t("Tags"));
 		this.tagsEl = tagsSetting.controlEl.createDiv({ cls: "bookmarker-tags" });
 		this.renderTags();
 
-		new Setting(contentEl).setName("Add tag").addText((text) => {
+		new Setting(contentEl).setName(t("Add tag")).addText((text) => {
 			text.inputEl.addEventListener("keydown", (e) => {
 				if (e.key !== "Enter") return;
 				e.preventDefault();
@@ -42,14 +43,14 @@ export class RegenerateTagsModal extends Modal {
 		new Setting(contentEl)
 			.addButton((button) =>
 				button
-					.setButtonText("Save")
+					.setButtonText(t("Save"))
 					.setCta()
 					.onClick(() => {
 						this.onApply(this.tags);
 						this.close();
 					}),
 			)
-			.addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()));
+			.addButton((button) => button.setButtonText(t("Cancel")).onClick(() => this.close()));
 	}
 
 	onClose(): void {
@@ -59,7 +60,7 @@ export class RegenerateTagsModal extends Modal {
 	private renderTags(): void {
 		this.tagsEl.empty();
 		if (this.tags.length === 0) {
-			this.tagsEl.createSpan({ cls: "bookmarker-domain-notice", text: "No tags." });
+			this.tagsEl.createSpan({ cls: "bookmarker-domain-notice", text: t("No tags.") });
 			return;
 		}
 		for (const tag of this.tags) {

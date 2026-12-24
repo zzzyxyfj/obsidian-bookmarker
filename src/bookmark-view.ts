@@ -17,6 +17,7 @@ import { ManageTagModal } from "./manage-tag-modal";
 import { changeTagEverywhere, countTagUsage } from "./tag-ops";
 import { refreshBookmarkCard } from "./refresh-card";
 import { hashPassword, PasswordPromptModal } from "./password-modal";
+import { t } from "./i18n";
 
 export const BOOKMARK_VIEW_TYPE = "bookmarker-grid";
 const MAX_CARD_TAGS = 4;
@@ -65,7 +66,7 @@ export class BookmarkView extends ItemView {
 	}
 
 	getDisplayText(): string {
-		return "Bookmarks";
+		return t("Bookmarks");
 	}
 
 	getIcon(): string {
@@ -131,6 +132,13 @@ export class BookmarkView extends ItemView {
 
 	async onClose(): Promise<void> {
 		this.contentEl.empty();
+	}
+
+	/** Redraw with the newly selected interface language (called by the plugin). */
+	refreshLanguage(): void {
+		// WorkspaceLeaf.updateHeader() is not in the public typings but refreshes the tab title.
+		(this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
+		this.rebuild();
 	}
 
 	/** Filter the board to a single domain (www-insensitive) and redraw. */
@@ -225,12 +233,12 @@ export class BookmarkView extends ItemView {
 	 */
 	private renderCategories(): void {
 		const header = this.contentEl.createDiv({ cls: "bookmarker-toolbar" });
-		header.createSpan({ cls: "bookmarker-board-title", text: "Categories" });
+		header.createSpan({ cls: "bookmarker-board-title", text: t("Categories") });
 
 		// Switch straight to the full card grid (all bookmarks, no category scope).
 		const allCards = header.createEl("button", {
 			cls: "bookmarker-toolbar-btn",
-			text: "▦ All cards",
+			text: t("▦ All cards"),
 		});
 		allCards.addEventListener("click", () => {
 			this.viewMode = "cards";
@@ -242,7 +250,7 @@ export class BookmarkView extends ItemView {
 
 		const searchInput = header.createEl("input", {
 			cls: "bookmarker-search",
-			attr: { type: "search", placeholder: "Search all bookmarks…" },
+			attr: { type: "search", placeholder: t("Search all bookmarks…") },
 		});
 		// Searching from the landing drops straight into a global card view.
 		searchInput.addEventListener("input", () => {
@@ -260,7 +268,7 @@ export class BookmarkView extends ItemView {
 			newSearchInput?.setSelectionRange(newSearchInput.value.length, newSearchInput.value.length);
 		});
 
-		const refresh = header.createEl("button", { cls: "bookmarker-toolbar-btn", text: "Refresh" });
+		const refresh = header.createEl("button", { cls: "bookmarker-toolbar-btn", text: t("Refresh") });
 		refresh.addEventListener("click", () => this.rebuild());
 
 		const counts = new Map<string, number>();
@@ -274,7 +282,7 @@ export class BookmarkView extends ItemView {
 		if (counts.size === 0) {
 			grid.createDiv({
 				cls: "bookmarker-empty",
-				text: this.items.length ? "No categories." : "No bookmarks yet.",
+				text: this.items.length ? t("No categories.") : t("No bookmarks yet."),
 			});
 			return;
 		}
@@ -297,16 +305,20 @@ export class BookmarkView extends ItemView {
 		renderCategoryIcon(iconEl, style.icon || "folder");
 
 		const body = tile.createDiv({ cls: "bookmarker-category-body" });
-		body.createDiv({ cls: "bookmarker-category-name", text: category || "Uncategorized" });
+		body.createDiv({ cls: "bookmarker-category-name", text: category || t("Uncategorized") });
 		body.createDiv({
 			cls: "bookmarker-category-count",
-			text: `${count} bookmark${count === 1 ? "" : "s"}`,
+			text:
+				count === 1
+					? t("{count} bookmark", { count })
+					: t("{count} bookmarks", { count }),
 		});
 
+		const editLabel = t("Edit category color and icon");
 		const edit = tile.createSpan({
 			cls: "bookmarker-category-edit",
 			text: "✎",
-			attr: { "aria-label": "Edit category color and icon", title: "Edit category color and icon" },
+			attr: { "aria-label": editLabel, title: editLabel },
 		});
 		edit.addEventListener("click", (event) => {
 			event.stopPropagation();
@@ -324,7 +336,7 @@ export class BookmarkView extends ItemView {
 	private editCategoryStyle(category: string): void {
 		const current = this.plugin.settings.categoryStyles[category] ?? { color: "", icon: "" };
 		new CategoryStyleModal(this.app, {
-			category: category || "Uncategorized",
+			category: category || t("Uncategorized"),
 			color: current.color,
 			icon: current.icon,
 			onSave: (color, icon) => {
@@ -345,7 +357,7 @@ export class BookmarkView extends ItemView {
 
 		const back = toolbar.createEl("button", {
 			cls: "bookmarker-toolbar-btn",
-			text: "← Categories",
+			text: t("← Categories"),
 		});
 		back.addEventListener("click", () => {
 			this.viewMode = "categories";
@@ -358,10 +370,10 @@ export class BookmarkView extends ItemView {
 
 		// Scope toggle: search/filter within the entered category, or across all bookmarks.
 		if (this.activeCategory !== null) {
-			const label = this.activeCategory || "Uncategorized";
+			const label = this.activeCategory || t("Uncategorized");
 			const scopeSel = toolbar.createEl("select", { cls: "bookmarker-scope-select" });
-			scopeSel.createEl("option", { value: "category", text: `In "${label}"` });
-			scopeSel.createEl("option", { value: "global", text: "All bookmarks" });
+			scopeSel.createEl("option", { value: "category", text: t('In "{label}"', { label }) });
+			scopeSel.createEl("option", { value: "global", text: t("All bookmarks") });
 			scopeSel.value = this.searchScope;
 			scopeSel.addEventListener("change", () => {
 				this.searchScope = scopeSel.value === "global" ? "global" : "category";
@@ -383,7 +395,7 @@ export class BookmarkView extends ItemView {
 		if (this.relatedTo) {
 			const chip = toolbar.createSpan({
 				cls: "bookmarker-tag-chip bookmarker-tag-active",
-				text: `Related to ${this.relatedTo.title} ✕`,
+				text: t("Related to {title} ✕", { title: this.relatedTo.title }),
 			});
 			chip.addEventListener("click", () => {
 				this.relatedTo = null;
@@ -393,7 +405,7 @@ export class BookmarkView extends ItemView {
 
 		const searchInput = toolbar.createEl("input", {
 			cls: "bookmarker-search",
-			attr: { type: "search", placeholder: "Search bookmarks…" },
+			attr: { type: "search", placeholder: t("Search bookmarks…") },
 		});
 		searchInput.value = this.search;
 		searchInput.addEventListener("input", () => {
@@ -405,7 +417,7 @@ export class BookmarkView extends ItemView {
 			visibleItems(this.items, this.showHidden).map((i) => i.folder).filter(Boolean),
 		).sort();
 		const folderSel = toolbar.createEl("select", { cls: "bookmarker-folder-select" });
-		folderSel.createEl("option", { value: "", text: "All folders" });
+		folderSel.createEl("option", { value: "", text: t("All folders") });
 		for (const folder of folders) {
 			folderSel.createEl("option", { value: folder, text: folder });
 		}
@@ -418,8 +430,8 @@ export class BookmarkView extends ItemView {
 			visibleItems(this.items, this.showHidden).map((i) => i.type).filter(Boolean),
 		).sort();
 		const typeSel = toolbar.createEl("select", { cls: "bookmarker-type-select" });
-		typeSel.createEl("option", { value: "", text: "All types" });
-		for (const type of types) typeSel.createEl("option", { value: type, text: type });
+		typeSel.createEl("option", { value: "", text: t("All types") });
+		for (const type of types) typeSel.createEl("option", { value: type, text: t(type) });
 		typeSel.value = this.typeFilter;
 		typeSel.addEventListener("change", () => {
 			this.typeFilter = typeSel.value;
@@ -428,7 +440,7 @@ export class BookmarkView extends ItemView {
 
 		const favChip = toolbar.createSpan({
 			cls: "bookmarker-tag-chip",
-			text: "★ Favorites",
+			text: t("★ Favorites"),
 		});
 		if (this.favoritesOnly) favChip.addClass("bookmarker-tag-active");
 		favChip.addEventListener("click", () => {
@@ -439,7 +451,7 @@ export class BookmarkView extends ItemView {
 
 		const brokenChip = toolbar.createSpan({
 			cls: "bookmarker-tag-chip",
-			text: "Broken",
+			text: t("Broken"),
 		});
 		if (this.brokenOnly) brokenChip.addClass("bookmarker-tag-active");
 		brokenChip.addEventListener("click", () => {
@@ -450,7 +462,7 @@ export class BookmarkView extends ItemView {
 
 		const showHiddenChip = toolbar.createSpan({
 			cls: "bookmarker-tag-chip",
-			text: "Hidden",
+			text: t("Hidden"),
 		});
 		if (this.showHidden) showHiddenChip.addClass("bookmarker-tag-active");
 		showHiddenChip.addEventListener("click", () => {
@@ -467,14 +479,14 @@ export class BookmarkView extends ItemView {
 				void (async () => {
 					try {
 						if ((await hashPassword(entered)) !== lockHash) {
-							new Notice("Incorrect password.");
+							new Notice(t("Incorrect password."));
 							return;
 						}
 						this.hiddenUnlocked = true;
 						this.showHidden = true;
 						this.renderGrid();
 					} catch {
-						new Notice("Could not verify password.");
+						new Notice(t("Could not verify password."));
 					}
 				})();
 			}).open();
@@ -482,7 +494,7 @@ export class BookmarkView extends ItemView {
 
 		const selectAll = toolbar.createEl("button", {
 			cls: "bookmarker-toolbar-btn",
-			text: "Select all",
+			text: t("Select all"),
 		});
 		selectAll.addEventListener("click", () => {
 			for (const item of this.filtered()) this.selected.add(item.file.path);
@@ -491,7 +503,7 @@ export class BookmarkView extends ItemView {
 
 		const selectNone = toolbar.createEl("button", {
 			cls: "bookmarker-toolbar-btn",
-			text: "Select none",
+			text: t("Select none"),
 		});
 		selectNone.addEventListener("click", () => {
 			this.selected.clear();
@@ -500,23 +512,23 @@ export class BookmarkView extends ItemView {
 
 		const deleteBrokenBtn = toolbar.createEl("button", {
 			cls: "bookmarker-toolbar-btn bookmarker-delete-broken bookmarker-hidden",
-			text: "Delete broken",
+			text: t("Delete broken"),
 		});
 		deleteBrokenBtn.addEventListener("click", () => void this.deleteBrokenSelected());
 		this.deleteBrokenBtn = deleteBrokenBtn;
 
 		const hideSelectedBtn = toolbar.createEl("button", {
 			cls: "bookmarker-toolbar-btn bookmarker-hide-selected bookmarker-hidden",
-			text: "Hide selected",
+			text: t("Hide selected"),
 		});
 		hideSelectedBtn.addEventListener("click", () => void this.hideSelected());
 		this.hideSelectedBtn = hideSelectedBtn;
 
 		const sizeSel = toolbar.createEl("select", { cls: "bookmarker-size-select" });
 		for (const [value, label] of [
-			["small", "Small cards"],
-			["medium", "Medium cards"],
-			["large", "Large cards"],
+			["small", t("Small cards")],
+			["medium", t("Medium cards")],
+			["large", t("Large cards")],
 		] as const) {
 			sizeSel.createEl("option", { value, text: label });
 		}
@@ -531,8 +543,8 @@ export class BookmarkView extends ItemView {
 
 		const sortSel = toolbar.createEl("select", { cls: "bookmarker-sort-select" });
 		for (const [value, label] of [
-			["added", "Added"],
-			["modified", "Modified"],
+			["added", t("Added")],
+			["modified", t("Modified")],
 			["az", "A → Z"],
 			["za", "Z → A"],
 		] as const) {
@@ -550,7 +562,9 @@ export class BookmarkView extends ItemView {
 		// Quick toggle: card title source (frontmatter title vs file name).
 		const titleSrc = toolbar.createEl("button", {
 			cls: "bookmarker-toolbar-btn",
-			text: this.plugin.settings.useFileNameAsTitle ? "Title: file name" : "Title: metadata",
+			text: this.plugin.settings.useFileNameAsTitle
+				? t("Title: file name")
+				: t("Title: metadata"),
 		});
 		titleSrc.addEventListener("click", () => {
 			this.plugin.settings.useFileNameAsTitle = !this.plugin.settings.useFileNameAsTitle;
@@ -560,7 +574,7 @@ export class BookmarkView extends ItemView {
 
 		const refresh = toolbar.createEl("button", {
 			cls: "bookmarker-toolbar-btn",
-			text: "Refresh",
+			text: t("Refresh"),
 		});
 		refresh.addEventListener("click", () => {
 			this.relatedTo = null;
@@ -595,7 +609,7 @@ export class BookmarkView extends ItemView {
 		const header = this.tagSectionEl.createDiv({ cls: "bookmarker-tag-header" });
 		const toggle = header.createSpan({
 			cls: "bookmarker-tag-toggle",
-			text: `${this.tagsExpanded ? "▾" : "▸"} Tags (${tags.length})`,
+			text: `${this.tagsExpanded ? "▾" : "▸"} ${t("Tags ({count})", { count: tags.length })}`,
 		});
 		toggle.addEventListener("click", () => {
 			this.tagsExpanded = !this.tagsExpanded;
@@ -605,7 +619,7 @@ export class BookmarkView extends ItemView {
 		// When expanded, offer a sort order: by assignment count or alphabetical.
 		if (this.tagsExpanded) {
 			const sort = header.createEl("select", { cls: "bookmarker-tag-sort" });
-			sort.createEl("option", { value: "count", text: "Most used" });
+			sort.createEl("option", { value: "count", text: t("Most used") });
 			sort.createEl("option", { value: "alpha", text: "A–Z" });
 			sort.value = this.tagSort;
 			sort.addEventListener("change", () => {
@@ -631,7 +645,7 @@ export class BookmarkView extends ItemView {
 
 		const search = this.tagSectionEl.createEl("input", {
 			cls: "bookmarker-tag-search",
-			attr: { type: "search", placeholder: "Filter tags…" },
+			attr: { type: "search", placeholder: t("Filter tags…") },
 		});
 		const panel = this.tagSectionEl.createDiv({ cls: "bookmarker-tag-filter" });
 		const draw = (needle: string): void => {
@@ -647,10 +661,11 @@ export class BookmarkView extends ItemView {
 				});
 				// Visible, tap-friendly rename/delete affordance (right-click is not
 				// available on mobile, which the plugin must support).
+				const tagEditLabel = t("Rename or delete tag");
 				const edit = chip.createSpan({
 					cls: "bookmarker-tag-edit",
 					text: "✎",
-					attr: { "aria-label": "Rename or delete tag", title: "Rename or delete tag" },
+					attr: { "aria-label": tagEditLabel, title: tagEditLabel },
 				});
 				if (tag === this.tagFilter) chip.addClass("bookmarker-tag-active");
 				chip.addEventListener("click", () => {
@@ -701,21 +716,29 @@ export class BookmarkView extends ItemView {
 			}
 			new Notice(
 				replacement
-					? `Renamed "${oldTag}" → "${replacement}" on ${changed} bookmark(s).`
-					: `Removed "${oldTag}" from ${changed} bookmark(s).`,
+					? t('Renamed "{oldTag}" → "{replacement}" on {changed} bookmark(s).', {
+							oldTag,
+							replacement,
+							changed,
+						})
+					: t('Removed "{oldTag}" from {changed} bookmark(s).', { oldTag, changed }),
 			);
 			// Rebuild so the tag panel drops/updates the affected chip.
 			this.rebuild();
 		} catch (error) {
 			const msg = error instanceof Error ? error.message : String(error);
-			new Notice(`Tag update failed: ${msg}`);
+			new Notice(t("Tag update failed: {msg}", { msg }));
 		}
 	}
 
 	private renderGrid(): void {
 		this.gridEl.empty();
 		const items = this.filtered();
-		this.countEl.setText(`${items.length} bookmark${items.length === 1 ? "" : "s"}`);
+		this.countEl.setText(
+			items.length === 1
+				? t("{count} bookmark", { count: items.length })
+				: t("{count} bookmarks", { count: items.length }),
+		);
 		this.deleteBrokenBtn.toggleClass(
 			"bookmarker-hidden",
 			!(this.brokenOnly && this.selected.size > 0),
@@ -727,7 +750,7 @@ export class BookmarkView extends ItemView {
 		if (items.length === 0) {
 			this.gridEl.createDiv({
 				cls: "bookmarker-empty",
-				text: this.items.length ? "No matches." : "No bookmarks yet.",
+				text: this.items.length ? t("No matches.") : t("No bookmarks yet."),
 			});
 			return;
 		}
@@ -787,7 +810,7 @@ export class BookmarkView extends ItemView {
 		// small strip above the image instead of glued to its top edge.
 		const select = card.createEl("input", {
 			cls: "bookmarker-card-select",
-			attr: { type: "checkbox", "aria-label": "Select bookmark" },
+			attr: { type: "checkbox", "aria-label": t("Select bookmark") },
 		});
 		select.checked = this.selected.has(item.file.path);
 		select.addEventListener("click", (event) => event.stopPropagation());
@@ -804,7 +827,7 @@ export class BookmarkView extends ItemView {
 			cover.addClass("bookmarker-card-cover-empty");
 			// A wikilink that no longer resolves reads as "missing", not "never had one".
 			const missing = parseWikilink(item.image) !== null;
-			cover.setText(missing ? "Missing cover" : item.domain || "No cover");
+			cover.setText(missing ? t("Missing cover") : item.domain || t("No cover"));
 		}
 
 		const star = card.createSpan({
@@ -829,7 +852,7 @@ export class BookmarkView extends ItemView {
 				})
 				.catch((err: unknown) => {
 					const msg = err instanceof Error ? err.message : String(err);
-					new Notice(`Failed to update favorite: ${msg}`);
+					new Notice(t("Failed to update favorite: {message}", { message: msg }));
 				})
 				.finally(() => {
 					busy = false;
@@ -837,14 +860,14 @@ export class BookmarkView extends ItemView {
 		});
 
 		if (item.type && item.type !== "link") {
-			cover.createSpan({ cls: "bookmarker-card-type", text: item.type });
+			cover.createSpan({ cls: "bookmarker-card-type", text: t(item.type) });
 		}
 		if (item.broken) {
-			cover.createSpan({ cls: "bookmarker-card-broken", text: "broken" });
+			cover.createSpan({ cls: "bookmarker-card-broken", text: t("broken") });
 		}
 		if (item.hidden && this.showHidden) {
 			card.addClass("bookmarker-card--hidden");
-			cover.createSpan({ cls: "bookmarker-card-hidden-badge", text: "hidden" });
+			cover.createSpan({ cls: "bookmarker-card-hidden-badge", text: t("hidden") });
 		}
 
 		card.createDiv({ cls: "bookmarker-card-title", text: item.title });
@@ -872,70 +895,70 @@ export class BookmarkView extends ItemView {
 		const menu = new Menu();
 		menu.addItem((i) =>
 			i
-				.setTitle("Open URL")
+				.setTitle(t("Open URL"))
 				.setIcon("external-link")
 				.onClick(() => window.open(item.url, "_blank")),
 		);
 		menu.addItem((i) =>
 			i
-				.setTitle("Show related")
+				.setTitle(t("Show related"))
 				.setIcon("layers")
 				.onClick(() => this.showRelated(item)),
 		);
 		menu.addItem((i) =>
 			i
-				.setTitle("Refresh card")
+				.setTitle(t("Refresh card"))
 				.setIcon("refresh-cw")
 				.onClick(() => void refreshBookmarkCard(this.plugin, item.file)),
 		);
 		menu.addItem((i) =>
 			i
-				.setTitle("Set cover from vault…")
+				.setTitle(t("Set cover from vault…"))
 				.setIcon("image")
 				.onClick(() => setCoverFromVault(this.plugin, item.file)),
 		);
 		menu.addItem((i) =>
 			i
-				.setTitle("Save cover to vault")
+				.setTitle(t("Save cover to vault"))
 				.setIcon("download")
 				.onClick(() => void saveCoverToVault(this.plugin, item.file)),
 		);
 		if (item.image) {
 			menu.addItem((i) =>
 				i
-					.setTitle("Remove cover")
+					.setTitle(t("Remove cover"))
 					.setIcon("image-off")
 					.onClick(() => void removeCover(this.app, item.file)),
 			);
 		}
 		menu.addItem((i) =>
 			i
-				.setTitle("Move to category…")
+				.setTitle(t("Move to category…"))
 				.setIcon("folder")
 				.onClick(() => this.moveToCategory(item)),
 		);
 		menu.addItem((i) =>
 			i
-				.setTitle("Add note")
+				.setTitle(t("Add note"))
 				.setIcon("pencil")
 				.onClick(() => this.addNote(item)),
 		);
 		menu.addItem((i) =>
 			i
-				.setTitle("Regenerate tags")
+				.setTitle(t("Regenerate tags"))
 				.setIcon("tags")
 				.onClick(() => void this.regenerateTags(item)),
 		);
 		menu.addItem((i) =>
 			i
-				.setTitle(item.hidden ? "Unhide" : "Hide")
+				.setTitle(item.hidden ? t("Unhide") : t("Hide"))
 				.setIcon(item.hidden ? "eye" : "eye-off")
 				.onClick(() => void this.toggleHidden(item)),
 		);
 		menu.addSeparator();
 		menu.addItem((i) =>
 			i
-				.setTitle("Delete")
+				.setTitle(t("Delete"))
 				.setIcon("trash-2")
 				.onClick(() => void this.deleteBookmark(item)),
 		);
@@ -953,7 +976,7 @@ export class BookmarkView extends ItemView {
 		new AnnotateModal(this.app, item.title, (text) => {
 			void appendNote(this.app, item.file, text).catch((error: unknown) => {
 				const msg = error instanceof Error ? error.message : String(error);
-				new Notice(`Add note failed: ${msg}`);
+				new Notice(t("Add note failed: {msg}", { msg }));
 			});
 		}).open();
 	}
@@ -962,7 +985,7 @@ export class BookmarkView extends ItemView {
 		// The board auto-refreshes from the vault delete event. A downloaded cover
 		// nothing else points at goes with the note.
 		const { failed } = await trashBookmarks(this.plugin, [item.file]);
-		if (failed) new Notice("Delete failed — see the console for details.");
+		if (failed) new Notice(t("Delete failed — see the console for details."));
 	}
 
 	private async toggleHidden(item: BookmarkItem): Promise<void> {
@@ -979,7 +1002,7 @@ export class BookmarkView extends ItemView {
 			this.renderGrid();
 		} catch (error) {
 			const msg = error instanceof Error ? error.message : String(error);
-			new Notice(`Failed to update hidden: ${msg}`);
+			new Notice(t("Failed to update hidden: {msg}", { msg }));
 		}
 	}
 
@@ -993,7 +1016,12 @@ export class BookmarkView extends ItemView {
 			targets.map((item) => item.file),
 		);
 		for (const file of trashed) this.selected.delete(file.path);
-		if (failed > 0) new Notice(`${failed} deletion${failed === 1 ? "" : "s"} failed.`);
+		if (failed > 0)
+			new Notice(
+				failed === 1
+					? t("{count} deletion failed.", { count: failed })
+					: t("{count} deletions failed.", { count: failed }),
+			);
 	}
 
 	private async hideSelected(): Promise<void> {
@@ -1015,7 +1043,11 @@ export class BookmarkView extends ItemView {
 		}
 		this.selected.clear();
 		if (failed > 0)
-			new Notice(`${failed} bookmark${failed === 1 ? "" : "s"} could not be hidden.`);
+			new Notice(
+				failed === 1
+					? t("{count} bookmark could not be hidden.", { count: failed })
+					: t("{count} bookmarks could not be hidden.", { count: failed }),
+			);
 		this.renderGrid();
 	}
 
@@ -1041,12 +1073,12 @@ export class BookmarkView extends ItemView {
 			await this.app.fileManager.renameFile(item.file, newPath);
 		} catch (error) {
 			const msg = error instanceof Error ? error.message : String(error);
-			new Notice(`Move failed: ${msg}`);
+			new Notice(t("Move failed: {msg}", { msg }));
 		}
 	}
 
 	private async regenerateTags(item: BookmarkItem): Promise<void> {
-		const notice = new Notice("Fetching tags…", 0);
+		const notice = new Notice(t("Fetching tags…"), 0);
 		try {
 			const html = await fetchHtml(item.url);
 			const metadata = parseMetadata(html, item.url, this.plugin.settings.excerptLength);
@@ -1074,13 +1106,13 @@ export class BookmarkView extends ItemView {
 					})
 					.catch((error: unknown) => {
 						const msg = error instanceof Error ? error.message : String(error);
-						new Notice(`Failed to update tags: ${msg}`);
+						new Notice(t("Failed to update tags: {msg}", { msg }));
 					});
 			}).open();
 		} catch (error) {
 			notice.hide();
 			const msg = error instanceof Error ? error.message : String(error);
-			new Notice(`Regenerate tags failed: ${msg}`);
+			new Notice(t("Regenerate tags failed: {msg}", { msg }));
 		}
 	}
 

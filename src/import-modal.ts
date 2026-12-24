@@ -2,6 +2,7 @@ import { App, ButtonComponent, Modal, Notice, Setting } from "obsidian";
 import type BookmarkerPlugin from "./main";
 import { parseImport } from "./import";
 import { importBookmarks } from "./import-writer";
+import { t } from "./i18n";
 
 /** Import bookmarks from a Netscape HTML (Pocket/Raindrop/browser) or CSV export. */
 export class ImportModal extends Modal {
@@ -18,10 +19,12 @@ export class ImportModal extends Modal {
 
 	onOpen(): void {
 		const { contentEl } = this;
-		contentEl.createEl("h2", { text: "Import bookmarks" });
+		contentEl.createEl("h2", { text: t("Import bookmarks") });
 		contentEl.createEl("p", {
 			cls: "bookmarker-domain-notice",
-			text: "Pick a Netscape HTML export (Pocket, Raindrop, browser) or a Raindrop CSV. Existing URLs are skipped.",
+			text: t(
+				"Pick a Netscape HTML export (Pocket, Raindrop, browser) or a Raindrop CSV. Existing URLs are skipped.",
+			),
 		});
 
 		const fileInput = contentEl.createEl("input", {
@@ -37,12 +40,12 @@ export class ImportModal extends Modal {
 			.addButton((button) => {
 				this.importButton = button;
 				button
-					.setButtonText("Import")
+					.setButtonText(t("Import"))
 					.setCta()
 					.onClick(() => void this.run());
 			})
 			.addButton((button) =>
-				button.setButtonText("Cancel").onClick(() => this.close()),
+				button.setButtonText(t("Cancel")).onClick(() => this.close()),
 			);
 	}
 
@@ -53,7 +56,7 @@ export class ImportModal extends Modal {
 	private async run(): Promise<void> {
 		if (this.importing) return;
 		if (!this.file) {
-			this.statusEl.setText("Choose a file first.");
+			this.statusEl.setText(t("Choose a file first."));
 			return;
 		}
 		this.importing = true;
@@ -62,21 +65,26 @@ export class ImportModal extends Modal {
 			const content = await this.file.text();
 			const items = parseImport(this.file.name, content);
 			if (items.length === 0) {
-				this.statusEl.setText("No bookmarks found in that file.");
+				this.statusEl.setText(t("No bookmarks found in that file."));
 				return;
 			}
 			const { imported, skipped, failed } = await importBookmarks(
 				this.app,
 				this.plugin.settings,
 				items,
-				(done, total) => this.statusEl.setText(`Importing ${done}/${total}…`),
+				(done, total) =>
+					this.statusEl.setText(t("Importing {done}/{total}…", { done, total })),
 			);
-			const tail = failed ? `, ${failed} failed` : "";
-			new Notice(`Imported ${imported}, skipped ${skipped} duplicate(s)${tail}.`);
+			const tail = failed ? t(", {failed} failed", { failed }) : "";
+			new Notice(t("Imported {imported}, skipped {skipped} duplicate(s){tail}.", {
+				imported,
+				skipped,
+				tail,
+			}));
 			this.close();
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			this.statusEl.setText(`Import failed: ${message}`);
+			this.statusEl.setText(t("Import failed: {message}", { message }));
 		} finally {
 			this.importing = false;
 			this.importButton?.setDisabled(false);

@@ -1,12 +1,13 @@
 import { requestUrl } from "obsidian";
 import { PageMetadata } from "./types";
 import { isSafeRemoteUrl } from "./url-safety";
+import { t } from "./i18n";
 
 /** Fetch a page's HTML via Obsidian's requestUrl (CORS-free, mobile-safe). */
 export async function fetchHtml(url: string): Promise<string> {
 	const response = await requestUrl({ url, throw: false });
 	if (response.status < 200 || response.status >= 300) {
-		throw new Error(`page fetch failed (HTTP ${response.status})`);
+		throw new Error(t("page fetch failed (HTTP {status})", { status: response.status }));
 	}
 	return response.text;
 }

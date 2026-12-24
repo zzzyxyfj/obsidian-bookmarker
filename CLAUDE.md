@@ -18,8 +18,16 @@ Node for tooling, package manager: npm. Runtime npm deps for v1: none beyond `ob
 ## Architecture
 Capture pipeline: validate URL → `requestUrl` fetch → DOMParser metadata extraction →
 image download/fallback → classify → review modal → write note into chosen subfolder.
-- Swappable `Classifier` interface: `ClaudeClassifier` (default, `claude-haiku-4-5`) with
+- Swappable `Classifier` interface: `ClaudeClassifier` (Anthropic Messages API, official or
+  custom base URL), `OpenAICompatibleClassifier` (any OpenAI-compatible provider; presets in
+  `classifier.ts`, with gateway session headers for OpenCode / Command Code) and
   `HeuristicClassifier` (offline, zero-cost) as fallback.
+- `src/i18n.ts`: English-text keys + `t()` for all user-facing text (English / 简体中文);
+  `test/i18n.test.ts` enforces coverage. Don't route structural note data through `t()`.
+- `src/secrets.ts`: API keys/tokens live in Obsidian's Keychain (`app.secretStorage`,
+  minAppVersion 1.11.4+); `data.json` stores only secret IDs. `saveSettings()` strips the
+  runtime-only `anthropicApiKey` / `openaiApiKey` / `raindropToken` fields; legacy plaintext
+  values are migrated on `loadSettings()`.
 - Free service layers, all default-on, all degrade gracefully: Microlink (image fallback),
   favicon fallback, Wayback archive snapshot.
 - Root folder `_bookmarks`; categories = subfolders; assets in `_bookmarks/_assets/`.
@@ -33,5 +41,8 @@ image download/fallback → classify → review modal → write note into chosen
 - HTML parsing: `new DOMParser()`. No cheerio/jsdom.
 - File I/O: Obsidian vault API only (`vault.create`, `createBinary`, `createFolder`).
   No Node-only modules anywhere (`fs`, `path`, `child_process`, `electron`, `puppeteer`).
-- Never log the API key or full request bodies. Key lives plaintext in `data.json`;
-  the settings UI must warn about `.obsidian` sync.
+- Never log API keys or full request bodies. Keys/tokens live in Obsidian's Keychain via
+  `app.secretStorage` (`src/secrets.ts`), never in plaintext `data.json`; only secret IDs are
+  persisted. Do not lower `minAppVersion` below 1.11.4 without a fallback.
+- Never use `fetch`, Node modules, or hardcode `.obsidian` (see HTTP/DOM/File rules above).
+- All user-facing strings go through `t()` from `src/i18n.ts` (add the Chinese entry too).

@@ -4,6 +4,7 @@ import { BookmarkDraft } from "./types";
 import { isSafeRemoteUrl } from "./url-safety";
 import { proxiedImage } from "./image";
 import { parseWikilink, toWikilink } from "./cover";
+import { t } from "./i18n";
 
 // Standard Open Graph image ratio (1200x630). Supplied to the link-embed card so
 // the obsidian-link-embed plugin renders without re-fetching image dimensions.
@@ -47,7 +48,9 @@ export async function ensureFolder(app: App, path: string): Promise<void> {
 		const existing = app.vault.getAbstractFileByPath(current);
 		if (existing instanceof TFolder) continue;
 		if (existing) {
-			throw new Error(`a file already exists where a folder is expected: ${current}`);
+			throw new Error(
+				t("a file already exists where a folder is expected: {path}", { path: current }),
+			);
 		}
 		await app.vault.createFolder(current);
 	}

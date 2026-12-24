@@ -7,6 +7,7 @@ import { proxiedImage, unproxiedImage } from "./image";
 import { ensureFolder, uniqueName } from "./note-writer";
 import { withTimeout } from "./timeout";
 import { isSafeRemoteUrl } from "./url-safety";
+import { t } from "./i18n";
 
 /**
  * Local covers: point a bookmark at an image inside the vault instead of a remote
@@ -27,15 +28,15 @@ export function setCoverFromVault(plugin: BookmarkerPlugin, note: TFile): void {
 	const { app, settings } = plugin;
 	const images = listVaultImages(app, assetsFolder(settings.rootFolder));
 	if (images.length === 0) {
-		new Notice("Bookmarker: no images in the vault.");
+		new Notice(t("Bookmarker: no images in the vault."));
 		return;
 	}
 	new ImageSuggestModal(app, images, (image) => {
 		void applyLocalCover(app, note, image)
-			.then(() => new Notice("Bookmarker: cover updated."))
+			.then(() => new Notice(t("Bookmarker: cover updated.")))
 			.catch((error: unknown) => {
 				const msg = error instanceof Error ? error.message : String(error);
-				new Notice(`Set cover failed: ${msg}`);
+				new Notice(t("Set cover failed: {msg}", { msg }));
 			});
 	}).open();
 }
@@ -50,11 +51,11 @@ export async function saveCoverToVault(plugin: BookmarkerPlugin, note: TFile): P
 	const stored = coverValue(fm.image).trim();
 
 	if (parseWikilink(stored)) {
-		new Notice("Bookmarker: this cover is already a vault image.");
+		new Notice(t("Bookmarker: this cover is already a vault image."));
 		return;
 	}
 	if (!isSafeRemoteUrl(stored)) {
-		new Notice("Bookmarker: this bookmark has no downloadable cover.");
+		new Notice(t("Bookmarker: this bookmark has no downloadable cover."));
 		return;
 	}
 
@@ -62,11 +63,11 @@ export async function saveCoverToVault(plugin: BookmarkerPlugin, note: TFile): P
 	// Re-validate after unwrapping — otherwise a proxy wrapper smuggles a private host.
 	const source = unproxiedImage(stored);
 	if (!isSafeRemoteUrl(source)) {
-		new Notice("Bookmarker: this cover points at a private address.");
+		new Notice(t("Bookmarker: this cover points at a private address."));
 		return;
 	}
 
-	const notice = new Notice("Downloading cover…", 0);
+	const notice = new Notice(t("Downloading cover…"), 0);
 	try {
 		let bytes = await download(source);
 		if (!bytes) {
@@ -75,12 +76,12 @@ export async function saveCoverToVault(plugin: BookmarkerPlugin, note: TFile): P
 			const fallbackUrl = resolveProxyFallbackUrl(stored, settings.useImageProxy);
 			if (fallbackUrl) bytes = await download(fallbackUrl);
 		}
-		if (!bytes) throw new Error("could not download the image");
-		if (bytes.byteLength === 0) throw new Error("empty response");
-		if (bytes.byteLength > MAX_COVER_BYTES) throw new Error("image is over 5 MB");
+		if (!bytes) throw new Error(t("could not download the image"));
+		if (bytes.byteLength === 0) throw new Error(t("empty response"));
+		if (bytes.byteLength > MAX_COVER_BYTES) throw new Error(t("image is over 5 MB"));
 
 		const ext = sniffImageExtension(bytes);
-		if (!ext) throw new Error("not a supported image");
+		if (!ext) throw new Error(t("not a supported image"));
 
 		const dir = assetsFolder(settings.rootFolder);
 		await ensureFolder(app, dir);
@@ -90,10 +91,10 @@ export async function saveCoverToVault(plugin: BookmarkerPlugin, note: TFile): P
 		if (recordDownloadedAsset(settings, created.path)) await plugin.saveSettings();
 
 		await applyLocalCover(app, note, created);
-		new Notice(`Bookmarker: cover saved to ${path}`);
+		new Notice(t("Bookmarker: cover saved to {path}", { path }));
 	} catch (error) {
 		const msg = error instanceof Error ? error.message : String(error);
-		new Notice(`Save cover failed: ${msg}`);
+		new Notice(t("Save cover failed: {msg}", { msg }));
 	} finally {
 		notice.hide();
 	}
@@ -118,10 +119,10 @@ export async function removeCover(app: App, note: TFile): Promise<void> {
 			f.image = "";
 		});
 		await rewriteCoverBody(app, note, null, previous);
-		new Notice("Bookmarker: cover removed.");
+		new Notice(t("Bookmarker: cover removed."));
 	} catch (error) {
 		const msg = error instanceof Error ? error.message : String(error);
-		new Notice(`Remove cover failed: ${msg}`);
+		new Notice(t("Remove cover failed: {msg}", { msg }));
 	}
 }
 

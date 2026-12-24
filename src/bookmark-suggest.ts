@@ -1,5 +1,6 @@
 import { App, FuzzySuggestModal, normalizePath, TFile } from "obsidian";
 import { BookmarkerSettings } from "./settings";
+import { t } from "./i18n";
 
 export interface BookmarkRef {
 	file: TFile;
@@ -34,7 +35,7 @@ export class BookmarkSuggestModal extends FuzzySuggestModal<BookmarkRef> {
 		super(app);
 		this.refs = refs;
 		this.onChoose = onChoose;
-		this.setPlaceholder("Insert link to bookmark…");
+		this.setPlaceholder(t("Insert link to bookmark…"));
 	}
 
 	getItems(): BookmarkRef[] {

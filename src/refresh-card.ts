@@ -11,6 +11,7 @@ import { ensureFolder, sanitizeFileName, sanitizeFolderPath } from "./note-write
 import { assetsFolder, coverValue, parseWikilink } from "./cover";
 import { rewriteCoverBody } from "./save-cover";
 import { BookmarkDraft } from "./types";
+import { t } from "./i18n";
 
 /**
  * Re-run the capture pipeline on an existing bookmark: check whether the URL is
@@ -24,21 +25,21 @@ export async function refreshBookmarkCard(plugin: BookmarkerPlugin, file: TFile)
 	const fm = app.metadataCache.getFileCache(file)?.frontmatter ?? {};
 	const url = typeof fm.url === "string" ? fm.url : "";
 	if (!url) {
-		new Notice("Bookmarker: this note has no URL.");
+		new Notice(t("Bookmarker: this note has no URL."));
 		return;
 	}
 
-	const notice = new Notice("Refreshing…", 0);
+	const notice = new Notice(t("Refreshing…"), 0);
 	try {
 		const probe = await probeUrl(url);
 		if (probe === "broken") {
 			await flagBroken(app, file, true);
-			new Notice("Bookmarker: URL is broken (404/410) — flagged, not refreshed.");
+			new Notice(t("Bookmarker: URL is broken (404/410) — flagged, not refreshed."));
 			return;
 		}
 		if (probe === "unreachable") {
 			// Ambiguous (could be your connection); leave the flag as-is.
-			new Notice("Bookmarker: couldn't reach the page — try again later.");
+			new Notice(t("Bookmarker: couldn't reach the page — try again later."));
 			return;
 		}
 
@@ -47,7 +48,7 @@ export async function refreshBookmarkCard(plugin: BookmarkerPlugin, file: TFile)
 			html = await fetchHtml(url);
 		} catch {
 			// The probe said alive, so don't flag broken on a one-off fetch failure.
-			new Notice("Bookmarker: couldn't fetch the page — try again later.");
+			new Notice(t("Bookmarker: couldn't fetch the page — try again later."));
 			return;
 		}
 
@@ -111,7 +112,7 @@ export async function refreshBookmarkCard(plugin: BookmarkerPlugin, file: TFile)
 		).open();
 	} catch (error) {
 		const msg = error instanceof Error ? error.message : String(error);
-		new Notice(`Refresh failed: ${msg}`);
+		new Notice(t("Refresh failed: {msg}", { msg }));
 	} finally {
 		notice.hide();
 	}
@@ -170,10 +171,10 @@ async function applyRefresh(
 		const newPath = normalizePath(`${targetDir}/${name}.md`);
 		if (newPath !== file.path) await app.fileManager.renameFile(file, newPath);
 
-		new Notice("Bookmarker: card refreshed.");
+		new Notice(t("Bookmarker: card refreshed."));
 	} catch (error) {
 		const msg = error instanceof Error ? error.message : String(error);
-		new Notice(`Refresh failed: ${msg}`);
+		new Notice(t("Refresh failed: {msg}", { msg }));
 	}
 }
 

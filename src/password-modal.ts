@@ -1,4 +1,5 @@
 import { App, Modal, Notice, Setting } from "obsidian";
+import { t } from "./i18n";
 
 /** SHA-256 hex digest of a password. Soft lock only — not encryption. */
 export async function hashPassword(password: string): Promise<string> {
@@ -21,15 +22,15 @@ export class PasswordPromptModal extends Modal {
 
 	onOpen(): void {
 		const { contentEl } = this;
-		contentEl.createEl("h2", { text: "Hidden cards locked" });
+		contentEl.createEl("h2", { text: t("Hidden cards locked") });
 		contentEl.createEl("p", {
 			cls: "bookmarker-domain-notice",
-			text: "Enter the password to show hidden bookmarks.",
+			text: t("Enter the password to show hidden bookmarks."),
 		});
 
 		new Setting(contentEl).addText((text) => {
 			text.inputEl.type = "password";
-			text.setPlaceholder("Password…").onChange((v) => {
+			text.setPlaceholder(t("Password…")).onChange((v) => {
 				this.value = v;
 			});
 			text.inputEl.addClass("bookmarker-wide-input");
@@ -43,13 +44,13 @@ export class PasswordPromptModal extends Modal {
 		});
 
 		new Setting(contentEl)
-			.addButton((button) => button.setButtonText("Unlock").setCta().onClick(() => this.submit()))
-			.addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()));
+			.addButton((button) => button.setButtonText(t("Unlock")).setCta().onClick(() => this.submit()))
+			.addButton((button) => button.setButtonText(t("Cancel")).onClick(() => this.close()));
 	}
 
 	private submit(): void {
 		if (!this.value) {
-			new Notice("Please enter a password.");
+			new Notice(t("Please enter a password."));
 			return;
 		}
 		const value = this.value;
@@ -75,24 +76,24 @@ export class SetPasswordModal extends Modal {
 
 	onOpen(): void {
 		const { contentEl } = this;
-		contentEl.createEl("h2", { text: "Hidden cards password" });
+		contentEl.createEl("h2", { text: t("Hidden cards password") });
 		contentEl.createEl("p", {
 			cls: "bookmarker-domain-notice",
-			text: "Soft lock only. Notes stay readable as Markdown files in your vault.",
+			text: t("Soft lock only. Notes stay readable as Markdown files in your vault."),
 		});
 
-		new Setting(contentEl).setName("Password").addText((text) => {
+		new Setting(contentEl).setName(t("Password")).addText((text) => {
 			text.inputEl.type = "password";
-			text.setPlaceholder("Password…").onChange((v) => {
+			text.setPlaceholder(t("Password…")).onChange((v) => {
 				this.password = v;
 			});
 			text.inputEl.addClass("bookmarker-wide-input");
 			window.setTimeout(() => text.inputEl.focus(), 0);
 		});
 
-		new Setting(contentEl).setName("Confirm").addText((text) => {
+		new Setting(contentEl).setName(t("Confirm")).addText((text) => {
 			text.inputEl.type = "password";
-			text.setPlaceholder("Repeat password…").onChange((v) => {
+			text.setPlaceholder(t("Repeat password…")).onChange((v) => {
 				this.confirm = v;
 			});
 			text.inputEl.addClass("bookmarker-wide-input");
@@ -105,17 +106,17 @@ export class SetPasswordModal extends Modal {
 		});
 
 		new Setting(contentEl)
-			.addButton((button) => button.setButtonText("Save").setCta().onClick(() => this.submit()))
-			.addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()));
+			.addButton((button) => button.setButtonText(t("Save")).setCta().onClick(() => this.submit()))
+			.addButton((button) => button.setButtonText(t("Cancel")).onClick(() => this.close()));
 	}
 
 	private submit(): void {
 		if (!this.password) {
-			new Notice("Password cannot be empty.");
+			new Notice(t("Password cannot be empty."));
 			return;
 		}
 		if (this.password !== this.confirm) {
-			new Notice("Passwords do not match.");
+			new Notice(t("Passwords do not match."));
 			return;
 		}
 		const password = this.password;

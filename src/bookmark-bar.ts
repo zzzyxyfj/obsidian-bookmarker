@@ -3,6 +3,7 @@ import type BookmarkerPlugin from "./main";
 import { BookmarkItem, categoryNames, isUnderRoot, loadBookmarks } from "./bookmark-data";
 import { renderCategoryIcon } from "./category-icon";
 import { isSafeRemoteUrl } from "./url-safety";
+import { t } from "./i18n";
 
 /** Rows shown in a category dropdown before it degrades to an "Open in board" link. */
 const MAX_MENU_ITEMS = 40;
@@ -107,7 +108,7 @@ export class BookmarkBar extends Component {
 			(item) => !item.hidden,
 		);
 		if (items.length === 0) {
-			el.createSpan({ cls: "bookmarker-bar-empty", text: "No bookmarks yet." });
+			el.createSpan({ cls: "bookmarker-bar-empty", text: t("No bookmarks yet.") });
 			return;
 		}
 
@@ -165,11 +166,17 @@ export class BookmarkBar extends Component {
 	}
 
 	private renderCategory(bar: HTMLElement, category: string, items: BookmarkItem[]): void {
-		const label = category || "Uncategorized";
+		const label = category || t("Uncategorized");
 		const style = this.plugin.settings.categoryStyles[category] ?? { color: "", icon: "" };
+		const count = items.length;
 		const button = bar.createEl("button", {
 			cls: "bookmarker-bar-folder",
-			attr: { title: `${label} — ${items.length} bookmark${items.length === 1 ? "" : "s"}` },
+			attr: {
+				title: t(count === 1 ? "{label} — {count} bookmark" : "{label} — {count} bookmarks", {
+					label,
+					count,
+				}),
+			},
 		});
 		if (style.color) button.setCssProps({ "--bm-cat-color": style.color });
 
@@ -190,7 +197,7 @@ export class BookmarkBar extends Component {
 			if (items.length > MAX_MENU_ITEMS) menu.addSeparator();
 			menu.addItem((entry) =>
 				entry
-					.setTitle("Open in board")
+					.setTitle(t("Open in board"))
 					.setIcon("layout-grid")
 					.onClick(() => void this.plugin.openBoard({ category })),
 			);
@@ -203,19 +210,19 @@ export class BookmarkBar extends Component {
 		const menu = new Menu();
 		menu.addItem((entry) =>
 			entry
-				.setTitle("Open URL")
+				.setTitle(t("Open URL"))
 				.setIcon("external-link")
 				.onClick(() => window.open(item.url, "_blank")),
 		);
 		menu.addItem((entry) =>
 			entry
-				.setTitle("Open note")
+				.setTitle(t("Open note"))
 				.setIcon("file-text")
 				.onClick(() => void this.plugin.app.workspace.getLeaf(false).openFile(item.file)),
 		);
 		menu.addItem((entry) =>
 			entry
-				.setTitle("Remove from favorites")
+				.setTitle(t("Remove from favorites"))
 				.setIcon("star-off")
 				.onClick(() => void this.unfavorite(item)),
 		);
@@ -245,7 +252,7 @@ export class BookmarkBar extends Component {
 			);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			new Notice(`Failed to update favorite: ${message}`);
+			new Notice(t("Failed to update favorite: {message}", { message }));
 		}
 	}
 }

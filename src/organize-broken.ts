@@ -6,6 +6,7 @@ import { ensureFolder, sanitizeFileName } from "./note-writer";
 import { OrganizeModal, OrganizeRow, OrganizeSelection } from "./organize-modal";
 import { bookmarkNoteFiles, frontmatterUrl } from "./organize-scan";
 import { addTag } from "./tags";
+import { t } from "./i18n";
 
 interface BrokenEntry {
 	file: TFile;
@@ -22,15 +23,15 @@ export async function cleanUpBrokenLinks(plugin: BookmarkerPlugin): Promise<void
 	const { app, settings } = plugin;
 	const files = bookmarkNoteFiles(app, settings);
 	if (files.length === 0) {
-		new Notice("Bookmarker: no bookmarks to check.");
+		new Notice(t("Bookmarker: no bookmarks to check."));
 		return;
 	}
 
-	const notice = new Notice("Checking links…", 0);
+	const notice = new Notice(t("Checking links…"), 0);
 	const broken: BrokenEntry[] = [];
 	try {
 		for (let i = 0; i < files.length; i++) {
-			notice.setMessage(`Checking links ${i + 1}/${files.length}…`);
+			notice.setMessage(t("Checking links {done}/{total}…", { done: i + 1, total: files.length }));
 			const url = frontmatterUrl(app, files[i]);
 			if (url && (await isUrlBroken(url))) {
 				const snapshot = await fetchWaybackSnapshot(url);
@@ -42,7 +43,7 @@ export async function cleanUpBrokenLinks(plugin: BookmarkerPlugin): Promise<void
 	}
 
 	if (broken.length === 0) {
-		new Notice("Bookmarker: no broken links found.");
+		new Notice(t("Bookmarker: no broken links found."));
 		return;
 	}
 
@@ -58,19 +59,22 @@ export async function cleanUpBrokenLinks(plugin: BookmarkerPlugin): Promise<void
 			detail: entry.url,
 			selected: true,
 			options: [
-				{ value: "wayback", label: "Swap in Wayback snapshot", disabled: !hasSnapshot },
-				{ value: "move", label: `Move to ${settings.brokenFolderName}` },
-				{ value: "mark", label: "Mark (frontmatter + #broken tag)" },
+				{ value: "wayback", label: t("Swap in Wayback snapshot"), disabled: !hasSnapshot },
+				{ value: "move", label: t("Move to {folder}", { folder: settings.brokenFolderName }) },
+				{ value: "mark", label: t("Mark (frontmatter + #broken tag)") },
 			],
 			optionValue: effective,
 		};
 	});
 
 	new OrganizeModal(app, {
-		title: "Clean up broken links",
-		intro: `${broken.length} broken link(s). Choose a remediation per item; all actions are non-destructive.`,
+		title: t("Clean up broken links"),
+		intro: t(
+			"{count} broken link(s). Choose a remediation per item; all actions are non-destructive.",
+			{ count: broken.length },
+		),
 		rows,
-		applyLabel: "Apply",
+		applyLabel: t("Apply"),
 		onApply: (selected) => applyRemediations(plugin, byId, selected),
 	}).open();
 }
@@ -129,10 +133,12 @@ async function applyRemediations(
 		}
 	}
 
-	const tail = failed ? `, ${failed} failed` : "";
+	const tail = failed ? t(", {failed} failed", { failed }) : "";
 	new Notice(
-		`Bookmarker: remediated ${archived + moved + marked} link(s) ` +
-			`(${archived} archived, ${moved} moved, ${marked} marked)${tail}.`,
+		t(
+			"Bookmarker: remediated {count} link(s) ({archived} archived, {moved} moved, {marked} marked){tail}.",
+			{ count: archived + moved + marked, archived, moved, marked, tail },
+		),
 	);
 }
 

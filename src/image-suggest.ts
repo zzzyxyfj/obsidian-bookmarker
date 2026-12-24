@@ -1,5 +1,6 @@
 import { App, FuzzySuggestModal, TFile } from "obsidian";
 import { IMAGE_EXTENSIONS } from "./cover";
+import { t } from "./i18n";
 
 /** Every image in the vault; the assets folder sorts first, then by path. */
 export function listVaultImages(app: App, assetsFolder: string): TFile[] {
@@ -24,7 +25,7 @@ export class ImageSuggestModal extends FuzzySuggestModal<TFile> {
 		super(app);
 		this.files = files;
 		this.onChoose = onChoose;
-		this.setPlaceholder("Pick a vault image for the cover…");
+		this.setPlaceholder(t("Pick a vault image for the cover…"));
 	}
 
 	getItems(): TFile[] {

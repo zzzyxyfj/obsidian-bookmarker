@@ -1,13 +1,54 @@
-import { App, Notice, PluginSettingTab, Setting } from "obsidian";
+import {
+	App,
+	ButtonComponent,
+	Notice,
+	PluginSettingTab,
+	SecretComponent,
+	Setting,
+} from "obsidian";
 import type BookmarkerPlugin from "./main";
-import { testClaudeConnection } from "./classifier";
+import {
+	ANTHROPIC_COMPATIBLE_PRESETS,
+	fetchAvailableModels,
+	normalizeAnthropicBaseUrl,
+	normalizeOpenAIBaseUrl,
+	OPENAI_COMPATIBLE_PRESETS,
+	testClassifierConnection,
+} from "./classifier";
+import { readSecret } from "./secrets";
+import { ModelSuggestModal } from "./model-suggest";
 import { testRaindropToken } from "./raindrop";
 import { hashPassword, SetPasswordModal } from "./password-modal";
+import { setLanguage, t } from "./i18n";
 
 export interface BookmarkerSettings {
+	/** Interface language: "en" (English) or "zh" (Simplified Chinese). */
+	language: "en" | "zh";
+	/** Obsidian Keychain ID holding the Anthropic API key ("" = none linked). */
+	anthropicSecretId: string;
+	/** Obsidian Keychain ID holding the OpenAI-compatible API key ("" = none linked). */
+	openaiSecretId: string;
+	/** Obsidian Keychain ID holding the Raindrop API token ("" = none linked). */
+	raindropSecretId: string;
+	/** Runtime-only: hydrated from the Keychain on load; never written to data.json. */
 	anthropicApiKey: string;
+	/** Runtime-only: hydrated from the Keychain on load; never written to data.json. */
+	openaiApiKey: string;
+	/** Runtime-only: hydrated from the Keychain on load; never written to data.json. */
 	raindropToken: string;
-	classifierMode: "claude" | "heuristic";
+	/**
+	 * Which AI engine proposes tags and folders: "claude" (Anthropic Messages API,
+	 * official or compatible endpoint), "openai" (any OpenAI-compatible Chat
+	 * Completions API), or "heuristic" (offline, no API key).
+	 */
+	classifierMode: "claude" | "openai" | "heuristic";
+	/** Optional Anthropic-compatible base URL for Claude. "" = https://api.anthropic.com. */
+	claudeBaseUrl: string;
+	/** Base URL of an OpenAI-compatible API (e.g. https://api.deepseek.com/v1). */
+	openaiBaseUrl: string;
+	/** Model ID used with the OpenAI-compatible API. */
+	openaiModel: string;
+	/** Claude model ID (used when classifierMode is "claude"). */
 	model: string;
 	rootFolder: string;
 	alwaysReview: boolean;
@@ -44,9 +85,17 @@ export interface BookmarkerSettings {
 }
 
 export const DEFAULT_SETTINGS: BookmarkerSettings = {
+	language: "en",
+	anthropicSecretId: "",
+	openaiSecretId: "",
+	raindropSecretId: "",
 	anthropicApiKey: "",
+	openaiApiKey: "",
 	raindropToken: "",
 	classifierMode: "claude",
+	claudeBaseUrl: "",
+	openaiBaseUrl: "",
+	openaiModel: "",
 	model: "claude-haiku-4-5",
 	rootFolder: "_bookmarks",
 	alwaysReview: true,
@@ -82,80 +131,65 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 	}
 
 	display(): void {
+		this.render();
+	}
+
+	/** Draw the whole settings tab in the active language (also re-run on language change). */
+	private render(): void {
 		const { containerEl } = this;
 		containerEl.empty();
 
-		new Setting(containerEl).setName("Classification").setHeading();
+		new Setting(containerEl).setName(t("General")).setHeading();
 
 		new Setting(containerEl)
-			.setName("Anthropic API key")
-			.setDesc("Used by the Claude classifier. Stored in plaintext in this plugin's data.json.")
-			.addText((text) => {
-				text.inputEl.type = "password";
-				text
-					.setPlaceholder("sk-ant-...")
-					.setValue(this.plugin.settings.anthropicApiKey)
-					.onChange(async (value) => {
-						this.plugin.settings.anthropicApiKey = value.trim();
-						await this.plugin.saveSettings();
-					});
-			})
-			.addButton((button) =>
-				button
-					.setButtonText("Test")
-					.setTooltip("Check that the saved key and model reach the Anthropic API")
-					.onClick(async () => {
-						button.setButtonText("Testing…").setDisabled(true);
-						const result = await testClaudeConnection(this.plugin.settings);
-						new Notice(
-							result.ok
-								? `Bookmarker: classifier OK (${result.detail}).`
-								: `Bookmarker: classifier failed (${result.detail}).`,
-						);
-						button.setButtonText("Test").setDisabled(false);
-					}),
-			);
-
-		const warning = containerEl.createEl("p", {
-			cls: "bookmarker-setting-warning",
-		});
-		const configDir = this.plugin.app.vault.configDir;
-		warning.setText(
-			`Privacy: the API key is stored in ${configDir}/plugins/bookmarker/data.json. ` +
-				`If you sync ${configDir}, the key syncs too, so exclude it from sync.`,
-		);
-
-		new Setting(containerEl)
-			.setName("Classifier mode")
-			.setDesc("Claude proposes tags and folder via the API. Heuristic is offline and free.")
+			.setName(t("Language"))
+			.setDesc(t("Language used by the plugin's interface."))
 			.addDropdown((dropdown) =>
 				dropdown
-					.addOption("claude", "Claude (default)")
-					.addOption("heuristic", "Heuristic (offline)")
+					.addOption("en", "English")
+					.addOption("zh", "简体中文")
+					.setValue(this.plugin.settings.language)
+					.onChange(async (value) => {
+						this.plugin.settings.language = value === "zh" ? "zh" : "en";
+						setLanguage(this.plugin.settings.language);
+						await this.plugin.saveSettings();
+						this.plugin.refreshLanguage();
+						this.render();
+					}),
+			);
+
+		new Setting(containerEl).setName(t("Classification")).setHeading();
+
+		new Setting(containerEl)
+			.setName(t("Model provider"))
+			.setDesc(
+				t(
+					"Choose how tags and folders are proposed: Claude, any OpenAI-compatible provider, or the offline heuristic.",
+				),
+			)
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption("claude", t("Claude (Anthropic API)"))
+					.addOption("openai", t("OpenAI-compatible API (third-party)"))
+					.addOption("heuristic", t("Heuristic (offline)"))
 					.setValue(this.plugin.settings.classifierMode)
 					.onChange(async (value) => {
-						this.plugin.settings.classifierMode = value as "claude" | "heuristic";
+						this.plugin.settings.classifierMode =
+							value === "openai" || value === "heuristic" ? value : "claude";
 						await this.plugin.saveSettings();
+						this.render();
 					}),
 			);
 
-		new Setting(containerEl)
-			.setName("Model")
-			.setDesc("Anthropic model ID used by the Claude classifier.")
-			.addText((text) =>
-				text
-					.setValue(this.plugin.settings.model)
-					.onChange(async (value) => {
-						this.plugin.settings.model = value.trim();
-						await this.plugin.saveSettings();
-					}),
-			);
+		const provider = this.plugin.settings.classifierMode;
+		if (provider === "claude") this.renderClaudeProvider(containerEl);
+		else if (provider === "openai") this.renderOpenAIProvider(containerEl);
 
-		new Setting(containerEl).setName("Vault layout").setHeading();
+		new Setting(containerEl).setName(t("Vault layout")).setHeading();
 
 		new Setting(containerEl)
-			.setName("Root folder")
-			.setDesc("Bookmarks are written under this folder; categories are subfolders.")
+			.setName(t("Root folder"))
+			.setDesc(t("Bookmarks are written under this folder; categories are subfolders."))
 			.addText((text) =>
 				text
 					.setValue(this.plugin.settings.rootFolder)
@@ -166,10 +200,11 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Always review before saving")
+			.setName(t("Always review before saving"))
 			.setDesc(
-				"Open a review window (edit title, tags, and destination folder) before " +
-					"writing the note. Turn off for a silent one-click save with the proposed values.",
+				t(
+					"Open a review window (edit title, tags, and destination folder) before writing the note. Turn off for a silent one-click save with the proposed values.",
+				),
 			)
 			.addToggle((toggle) =>
 				toggle
@@ -180,14 +215,14 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 					}),
 			);
 
-		new Setting(containerEl).setName("Bookmark bar").setHeading();
+		new Setting(containerEl).setName(t("Bookmark bar")).setHeading();
 
 		new Setting(containerEl)
-			.setName("Show the bookmark bar")
+			.setName(t("Show the bookmark bar"))
 			.setDesc(
-				"A browser-style strip above the workspace: starred bookmarks as one-click " +
-					"buttons, then a dropdown per category. Toggle it from the ribbon icon or " +
-					"the 'Toggle bookmark bar' command (assign a hotkey to it).",
+				t(
+					"A browser-style strip above the workspace: starred bookmarks as one-click buttons, then a dropdown per category. Toggle it from the ribbon icon or the 'Toggle bookmark bar' command (assign a hotkey to it).",
+				),
 			)
 			.addToggle((toggle) =>
 				toggle
@@ -199,8 +234,10 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Starred bookmarks on the bar")
-			.setDesc("How many starred bookmarks the bar shows before the category buttons.")
+			.setName(t("Starred bookmarks on the bar"))
+			.setDesc(
+				t("How many starred bookmarks the bar shows before the category buttons."),
+			)
 			.addSlider((slider) =>
 				slider
 					.setLimits(4, 30, 1)
@@ -211,18 +248,18 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 					}),
 			);
 
-		new Setting(containerEl).setName("Preview").setHeading();
+		new Setting(containerEl).setName(t("Preview")).setHeading();
 
 		new Setting(containerEl)
-			.setName("Preview card plugin")
+			.setName(t("Preview card plugin"))
 			.setDesc(
-				"Image previews render as cards via the obsidian-link-embed community " +
-					"plugin. Install it to see the card; without it the note shows the raw " +
-					"embed block plus a fallback link.",
+				t(
+					"Image previews render as cards via the obsidian-link-embed community plugin. Install it to see the card; without it the note shows the raw embed block plus a fallback link.",
+				),
 			)
 			.addButton((button) =>
 				button
-					.setButtonText("Install link-embed")
+					.setButtonText(t("Install link-embed"))
 					.setCta()
 					.onClick(() => {
 						window.open("obsidian://show-plugin?id=obsidian-link-embed");
@@ -235,10 +272,11 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Cache & privacy proxy")
+			.setName(t("Cache & privacy proxy"))
 			.setDesc(
-				"Serve preview images through wsrv.nl: caching, resizing, and it hides " +
-					"your IP from the origin site. Trade-off: wsrv.nl sees the image URLs.",
+				t(
+					"Serve preview images through wsrv.nl: caching, resizing, and it hides your IP from the origin site. Trade-off: wsrv.nl sees the image URLs.",
+				),
 			)
 			.addToggle((toggle) =>
 				toggle
@@ -250,10 +288,11 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Screenshot fallback")
+			.setName(t("Screenshot fallback"))
 			.setDesc(
-				"When a page exposes no image, fetch a Microlink screenshot (synchronous, " +
-					"no placeholder). Free, ~50/day; may still fail on bot-protected sites like Amazon.",
+				t(
+					"When a page exposes no image, fetch a Microlink screenshot (synchronous, no placeholder). Free, ~50/day; may still fail on bot-protected sites like Amazon.",
+				),
 			)
 			.addToggle((toggle) =>
 				toggle
@@ -264,11 +303,11 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 					}),
 			);
 
-		new Setting(containerEl).setName("Free service layers").setHeading();
+		new Setting(containerEl).setName(t("Free service layers")).setHeading();
 
 		new Setting(containerEl)
-			.setName("Favicon fallback")
-			.setDesc("Use a favicon service when the page declares no favicon.")
+			.setName(t("Favicon fallback"))
+			.setDesc(t("Use a favicon service when the page declares no favicon."))
 			.addToggle((toggle) =>
 				toggle
 					.setValue(this.plugin.settings.enableFaviconFallback)
@@ -279,8 +318,8 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Wayback archive")
-			.setDesc("Trigger a Wayback Machine snapshot in the background.")
+			.setName(t("Wayback archive"))
+			.setDesc(t("Trigger a Wayback Machine snapshot in the background."))
 			.addToggle((toggle) =>
 				toggle
 					.setValue(this.plugin.settings.enableWaybackArchive)
@@ -290,11 +329,11 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 					}),
 			);
 
-		new Setting(containerEl).setName("Classification behavior").setHeading();
+		new Setting(containerEl).setName(t("Classification behavior")).setHeading();
 
 		new Setting(containerEl)
-			.setName("Allow new tags")
-			.setDesc("Let the classifier introduce tags not already in the vault.")
+			.setName(t("Allow new tags"))
+			.setDesc(t("Let the classifier introduce tags not already in the vault."))
 			.addToggle((toggle) =>
 				toggle
 					.setValue(this.plugin.settings.allowNewTags)
@@ -305,8 +344,8 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Allow new folders")
-			.setDesc("Let the classifier create a destination subfolder if none fits.")
+			.setName(t("Allow new folders"))
+			.setDesc(t("Let the classifier create a destination subfolder if none fits."))
 			.addToggle((toggle) =>
 				toggle
 					.setValue(this.plugin.settings.allowNewFolders)
@@ -317,10 +356,11 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Warn on duplicate URL")
+			.setName(t("Warn on duplicate URL"))
 			.setDesc(
-				"Before saving, check if the URL is already bookmarked. In the review " +
-					"window you can open the existing note or save anyway.",
+				t(
+					"Before saving, check if the URL is already bookmarked. In the review window you can open the existing note or save anyway.",
+				),
 			)
 			.addToggle((toggle) =>
 				toggle
@@ -332,10 +372,11 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Notice on same domain")
+			.setName(t("Notice on same domain"))
 			.setDesc(
-				"Show a discreet notice when you already have bookmarks from the same site " +
-					"(different page). No confirmation, just a heads-up with a link to see them.",
+				t(
+					"Show a discreet notice when you already have bookmarks from the same site (different page). No confirmation, just a heads-up with a link to see them.",
+				),
 			)
 			.addToggle((toggle) =>
 				toggle
@@ -347,8 +388,8 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Max tags")
-			.setDesc("Maximum number of tags proposed per bookmark.")
+			.setName(t("Max tags"))
+			.setDesc(t("Maximum number of tags proposed per bookmark."))
 			.addText((text) =>
 				text
 					.setValue(String(this.plugin.settings.maxTags))
@@ -362,8 +403,8 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Excerpt length")
-			.setDesc("Characters of page text sent to the classifier.")
+			.setName(t("Excerpt length"))
+			.setDesc(t("Characters of page text sent to the classifier."))
 			.addText((text) =>
 				text
 					.setValue(String(this.plugin.settings.excerptLength))
@@ -376,13 +417,14 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 					}),
 			);
 
-		new Setting(containerEl).setName("Organize").setHeading();
+		new Setting(containerEl).setName(t("Organize")).setHeading();
 
 		new Setting(containerEl)
-			.setName("Batch cap")
+			.setName(t("Batch cap"))
 			.setDesc(
-				"Maximum bookmarks processed per run of the AI organize commands " +
-					"(bulk re-tag, suggest folder moves). Bounds API cost; re-run to continue.",
+				t(
+					"Maximum bookmarks processed per run of the AI organize commands (bulk re-tag, suggest folder moves). Bounds API cost; re-run to continue.",
+				),
 			)
 			.addText((text) =>
 				text
@@ -397,9 +439,11 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Broken-link folder")
+			.setName(t("Broken-link folder"))
 			.setDesc(
-				"Subfolder under the root where 'move' remediation relocates dead-link notes.",
+				t(
+					"Subfolder under the root where 'move' remediation relocates dead-link notes.",
+				),
 			)
 			.addText((text) =>
 				text
@@ -411,15 +455,15 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Default broken-link remediation")
+			.setName(t("Default broken-link remediation"))
 			.setDesc(
-				"Preselected action for each dead link in the cleanup review window.",
+				t("Preselected action for each dead link in the cleanup review window."),
 			)
 			.addDropdown((dropdown) =>
 				dropdown
-					.addOption("mark", "Mark (frontmatter + #broken tag)")
-					.addOption("move", "Move to broken-link folder")
-					.addOption("wayback", "Swap in Wayback snapshot")
+					.addOption("mark", t("Mark (frontmatter + #broken tag)"))
+					.addOption("move", t("Move to broken-link folder"))
+					.addOption("wayback", t("Swap in Wayback snapshot"))
 					.setValue(this.plugin.settings.brokenDefaultRemediation)
 					.onChange(async (value) => {
 						this.plugin.settings.brokenDefaultRemediation =
@@ -428,57 +472,55 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 					}),
 			);
 
-		new Setting(containerEl).setName("Import").setHeading();
+		new Setting(containerEl).setName(t("Import")).setHeading();
 
-		new Setting(containerEl)
-			.setName("Raindrop API token")
+		const raindropSetting = new Setting(containerEl)
+			.setName(t("Raindrop API token"))
 			.setDesc(
-				"For the 'Import from Raindrop' command. Create a test token at raindrop.io: " +
-					"Settings, Integrations, For Developers, then a new app. Stored in plaintext in data.json.",
-			)
-			.addText((text) => {
-				text.inputEl.type = "password";
-				text
-					.setPlaceholder("token")
-					.setValue(this.plugin.settings.raindropToken)
-					.onChange(async (value) => {
-						this.plugin.settings.raindropToken = value.trim();
-						await this.plugin.saveSettings();
-					});
-			})
-			.addButton((button) =>
-				button
-					.setButtonText("Test")
-					.setTooltip("Check that the saved Raindrop token is valid")
-					.onClick(async () => {
-						button.setButtonText("Testing…").setDisabled(true);
-						const result = await testRaindropToken(this.plugin.settings.raindropToken);
-						new Notice(
-							result.ok
-								? `Bookmarker: Raindrop OK (${result.detail}).`
-								: `Bookmarker: Raindrop failed (${result.detail}).`,
-						);
-						button.setButtonText("Test").setDisabled(false);
-					}),
+				t(
+					"For the 'Import from Raindrop' command. Create a test token at raindrop.io: Settings, Integrations, For Developers, then a new app. Stored in Obsidian's Keychain, not in data.json.",
+				),
 			);
+		this.addSecretComponent(raindropSetting, this.plugin.settings.raindropSecretId, (id, value) => {
+			this.plugin.settings.raindropSecretId = id;
+			this.plugin.settings.raindropToken = value;
+		});
+		raindropSetting.addButton((button) =>
+			button
+				.setButtonText(t("Test"))
+				.setTooltip(t("Check that the saved Raindrop token is valid"))
+				.onClick(async () => {
+					button.setButtonText(t("Testing…")).setDisabled(true);
+					const result = await testRaindropToken(this.plugin.settings.raindropToken);
+					new Notice(
+						result.ok
+							? t("Bookmarker: Raindrop OK ({detail}).", { detail: result.detail })
+							: t("Bookmarker: Raindrop failed ({detail}).", { detail: result.detail }),
+					);
+					button.setButtonText(t("Test")).setDisabled(false);
+				}),
+		);
 
-		new Setting(containerEl).setName("Hidden cards").setHeading();
+		new Setting(containerEl).setName(t("Hidden cards")).setHeading();
 
 		const lockSection = containerEl.createDiv();
 		const renderLockSection = (): void => {
 			lockSection.empty();
 			if (this.plugin.settings.hiddenLockHash) {
 				new Setting(lockSection)
-					.setName("Password")
+					.setName(t("Password"))
 					.setDesc(
-						"A password is set; the Hidden toggle asks for it before revealing hidden cards. " +
-							"Soft lock only, not encryption: the notes stay readable as Markdown files in your vault.",
+						t(
+							"A password is set; the Hidden toggle asks for it before revealing hidden cards. Soft lock only, not encryption: the notes stay readable as Markdown files in your vault.",
+						),
 					)
 					.addButton((button) =>
-						button.setButtonText("Change").onClick(() => this.promptSetPassword(renderLockSection)),
+						button
+							.setButtonText(t("Change"))
+							.onClick(() => this.promptSetPassword(renderLockSection)),
 					)
 					.addButton((button) =>
-						button.setButtonText("Remove").onClick(() => {
+						button.setButtonText(t("Remove")).onClick(() => {
 							this.plugin.settings.hiddenLockHash = null;
 							void this.plugin.saveSettings();
 							renderLockSection();
@@ -486,14 +528,15 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 					);
 			} else {
 				new Setting(lockSection)
-					.setName("Password")
+					.setName(t("Password"))
 					.setDesc(
-						"Optional: require a password before the Hidden toggle reveals hidden cards. " +
-							"Soft lock only, not encryption: the notes stay readable as Markdown files in your vault.",
+						t(
+							"Optional: require a password before the Hidden toggle reveals hidden cards. Soft lock only, not encryption: the notes stay readable as Markdown files in your vault.",
+						),
 					)
 					.addButton((button) =>
 						button
-							.setButtonText("Set password")
+							.setButtonText(t("Set password"))
 							.setCta()
 							.onClick(() => this.promptSetPassword(renderLockSection)),
 					);
@@ -502,16 +545,257 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 		renderLockSection();
 	}
 
+	/** Claude (Anthropic Messages API, official or an Anthropic-compatible endpoint). */
+	private renderClaudeProvider(containerEl: HTMLElement): void {
+		const keySetting = new Setting(containerEl)
+			.setName(t("Anthropic API key"))
+			.setDesc(
+				t("Used by the Claude classifier. Stored in Obsidian's Keychain, not in data.json."),
+			);
+		this.addSecretComponent(keySetting, this.plugin.settings.anthropicSecretId, (id, value) => {
+			this.plugin.settings.anthropicSecretId = id;
+			this.plugin.settings.anthropicApiKey = value;
+		});
+
+		let baseUrlInput: HTMLInputElement | null = null;
+		const base = normalizeAnthropicBaseUrl(this.plugin.settings.claudeBaseUrl ?? "");
+		const activePreset =
+			ANTHROPIC_COMPATIBLE_PRESETS.find(
+				(p) => normalizeAnthropicBaseUrl(p.baseUrl) === base,
+			)?.id ?? "custom";
+
+		new Setting(containerEl)
+			.setName(t("Quick fill from a provider"))
+			.setDesc(
+				t(
+					"Pick a provider to prefill the API base URL below. Choose 'Custom provider' to enter any other OpenAI-compatible or Anthropic-compatible endpoint yourself.",
+				),
+			)
+			.addDropdown((dropdown) => {
+				for (const preset of ANTHROPIC_COMPATIBLE_PRESETS) {
+					dropdown.addOption(preset.id, t(preset.label));
+				}
+				dropdown.addOption("custom", t("Custom provider"));
+				dropdown.setValue(activePreset);
+				dropdown.onChange(async (value) => {
+					const preset = ANTHROPIC_COMPATIBLE_PRESETS.find((p) => p.id === value);
+					if (preset) {
+						this.plugin.settings.claudeBaseUrl = preset.baseUrl;
+						await this.plugin.saveSettings();
+						this.render();
+						return;
+					}
+					window.setTimeout(() => baseUrlInput?.focus(), 0);
+				});
+			});
+
+		new Setting(containerEl)
+			.setName(t("API base URL (optional)"))
+			.setDesc(
+				t(
+					"Leave empty for the official Anthropic API. Set it to use an Anthropic-compatible endpoint, for example https://api.deepseek.com/anthropic or https://openrouter.ai/api.",
+				),
+			)
+			.addText((text) => {
+				baseUrlInput = text.inputEl;
+				text
+					.setPlaceholder("https://api.anthropic.com")
+					.setValue(this.plugin.settings.claudeBaseUrl)
+					.onChange(async (value) => {
+						this.plugin.settings.claudeBaseUrl = value.trim();
+						await this.plugin.saveSettings();
+					});
+			});
+
+		const modelSetting = new Setting(containerEl)
+			.setName(t("Model"))
+			.setDesc(
+				t(
+					"Claude model ID. Click 'Choose model…' to fetch the list from the provider, or type an ID manually.",
+				),
+			)
+			.addText((text) =>
+				text.setValue(this.plugin.settings.model).onChange(async (value) => {
+					this.plugin.settings.model = value.trim();
+					await this.plugin.saveSettings();
+				}),
+			);
+		this.addChooseModelButton(modelSetting, (model) => {
+			this.plugin.settings.model = model;
+		});
+		this.addTestButton(modelSetting);
+
+		this.renderPrivacyWarning(containerEl);
+	}
+
+	/** Any OpenAI-compatible Chat Completions API (third-party providers, local servers). */
+	private renderOpenAIProvider(containerEl: HTMLElement): void {
+		let baseUrlInput: HTMLInputElement | null = null;
+		const base = normalizeOpenAIBaseUrl(this.plugin.settings.openaiBaseUrl ?? "");
+		const activePreset =
+			OPENAI_COMPATIBLE_PRESETS.find((p) => normalizeOpenAIBaseUrl(p.baseUrl) === base)?.id ??
+			"custom";
+
+		new Setting(containerEl)
+			.setName(t("Quick fill from a provider"))
+			.setDesc(
+				t(
+					"Pick a provider to prefill the API base URL below. Choose 'Custom provider' to enter any other OpenAI-compatible or Anthropic-compatible endpoint yourself.",
+				),
+			)
+			.addDropdown((dropdown) => {
+				for (const preset of OPENAI_COMPATIBLE_PRESETS) {
+					dropdown.addOption(preset.id, t(preset.label));
+				}
+				dropdown.addOption("custom", t("Custom provider"));
+				dropdown.setValue(activePreset);
+				dropdown.onChange(async (value) => {
+					const preset = OPENAI_COMPATIBLE_PRESETS.find((p) => p.id === value);
+					if (preset) {
+						this.plugin.settings.openaiBaseUrl = preset.baseUrl;
+						await this.plugin.saveSettings();
+						this.render();
+						return;
+					}
+					window.setTimeout(() => baseUrlInput?.focus(), 0);
+				});
+			});
+
+		new Setting(containerEl)
+			.setName(t("API base URL"))
+			.setDesc(
+				t(
+					"The provider's OpenAI-compatible API root, before /chat/completions (e.g. https://api.deepseek.com/v1).",
+				),
+			)
+			.addText((text) => {
+				baseUrlInput = text.inputEl;
+				text
+					.setPlaceholder("https://api.deepseek.com/v1")
+					.setValue(this.plugin.settings.openaiBaseUrl)
+					.onChange(async (value) => {
+						this.plugin.settings.openaiBaseUrl = value.trim();
+						await this.plugin.saveSettings();
+					});
+			});
+
+		const keySetting = new Setting(containerEl)
+			.setName(t("API key (optional)"))
+			.setDesc(
+				t(
+					"Optional. Leave empty for local servers that need no key (Ollama, LM Studio). Stored in Obsidian's Keychain, not in data.json.",
+				),
+			);
+		this.addSecretComponent(keySetting, this.plugin.settings.openaiSecretId, (id, value) => {
+			this.plugin.settings.openaiSecretId = id;
+			this.plugin.settings.openaiApiKey = value;
+		});
+
+		const modelSetting = new Setting(containerEl)
+			.setName(t("Model"))
+			.setDesc(
+				t(
+					"Model ID served by this provider. Click 'Choose model…' to fetch the list, or type an ID manually.",
+				),
+			)
+			.addText((text) =>
+				text
+					.setPlaceholder(t("Model ID"))
+					.setValue(this.plugin.settings.openaiModel)
+					.onChange(async (value) => {
+						this.plugin.settings.openaiModel = value.trim();
+						await this.plugin.saveSettings();
+					}),
+			);
+		this.addChooseModelButton(modelSetting, (model) => {
+			this.plugin.settings.openaiModel = model;
+		});
+		this.addTestButton(modelSetting);
+
+		this.renderPrivacyWarning(containerEl);
+	}
+
+	/** Attach Obsidian's Keychain picker to a setting. Only the selected secret's ID is saved. */
+	private addSecretComponent(
+		setting: Setting,
+		secretId: string,
+		apply: (id: string, value: string) => void,
+	): void {
+		new SecretComponent(this.app, setting.controlEl)
+			.setValue(secretId)
+			.onChange((value: string | null) => {
+				const id = typeof value === "string" ? value : "";
+				apply(id, readSecret(this.app, id));
+				void this.plugin.saveSettings();
+			});
+	}
+
+	private renderPrivacyWarning(containerEl: HTMLElement): void {
+		const warning = containerEl.createEl("p", {
+			cls: "bookmarker-setting-warning",
+		});
+		warning.setText(
+			t(
+				"Privacy: API keys are stored in Obsidian's Keychain (secret storage), not in this plugin's data.json; data.json only keeps the ID of the selected secret. On systems without OS encryption, Obsidian shows a warning in its Keychain settings.",
+			),
+		);
+	}
+
+	/** "Choose model…" button: fetch the provider's model list and open a fuzzy picker. */
+	private addChooseModelButton(setting: Setting, apply: (model: string) => void): void {
+		setting.addButton((button) =>
+			button.setButtonText(t("Choose model…")).onClick(async () => {
+				button.setDisabled(true);
+				const notice = new Notice(t("Fetching models…"), 0);
+				const result = await fetchAvailableModels(this.plugin.settings);
+				notice.hide();
+				button.setDisabled(false);
+				if (!result.ok) {
+					new Notice(t("Could not fetch models: {detail}", { detail: result.detail }));
+					return;
+				}
+				if (result.models.length === 0) {
+					new Notice(t("The provider returned no models. Type a model ID manually."));
+					return;
+				}
+				new ModelSuggestModal(this.app, result.models, (model) => {
+					apply(model);
+					void this.plugin.saveSettings().then(() => this.render());
+				}).open();
+			}),
+		);
+	}
+
+	/** "Test" button: run a live connection check against the selected provider. */
+	private addTestButton(setting: Setting): void {
+		setting.addButton((button) =>
+			button.setButtonText(t("Test")).onClick(async () => {
+				await this.runConnectionTest(button);
+			}),
+		);
+	}
+
+	private async runConnectionTest(button: ButtonComponent): Promise<void> {
+		button.setButtonText(t("Testing…")).setDisabled(true);
+		const result = await testClassifierConnection(this.plugin.settings);
+		new Notice(
+			result.ok
+				? t("Bookmarker: connection OK ({detail}).", { detail: result.detail })
+				: t("Bookmarker: connection failed ({detail}).", { detail: result.detail }),
+		);
+		button.setButtonText(t("Test")).setDisabled(false);
+	}
+
 	private promptSetPassword(refresh: () => void): void {
 		new SetPasswordModal(this.app, (password) => {
 			void (async () => {
 				try {
 					this.plugin.settings.hiddenLockHash = await hashPassword(password);
 					await this.plugin.saveSettings();
-					new Notice("Hidden cards password set.");
+					new Notice(t("Hidden cards password set."));
 					refresh();
 				} catch {
-					new Notice("Could not set password.");
+					new Notice(t("Could not set password."));
 				}
 			})();
 		}).open();

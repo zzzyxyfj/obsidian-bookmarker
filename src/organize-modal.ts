@@ -1,4 +1,5 @@
 import { App, Modal, Setting } from "obsidian";
+import { t } from "./i18n";
 
 /** A per-row choice, e.g. the remediation for a broken link. */
 export interface OrganizeRowOption {
@@ -73,10 +74,10 @@ export class OrganizeModal extends Modal {
 
 		const controls = contentEl.createDiv({ cls: "bookmarker-organize-controls" });
 		controls
-			.createEl("button", { text: "Select all" })
+			.createEl("button", { text: t("Select all") })
 			.addEventListener("click", () => this.setAll(true));
 		controls
-			.createEl("button", { text: "Select none" })
+			.createEl("button", { text: t("Select none") })
 			.addEventListener("click", () => this.setAll(false));
 
 		const list = contentEl.createDiv({ cls: "bookmarker-organize-list" });
@@ -87,7 +88,7 @@ export class OrganizeModal extends Modal {
 				this.applyButton = button.buttonEl;
 				button.setCta().onClick(() => void this.apply());
 			})
-			.addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()));
+			.addButton((button) => button.setButtonText(t("Cancel")).onClick(() => this.close()));
 
 		this.updateApplyLabel();
 	}
@@ -146,7 +147,7 @@ export class OrganizeModal extends Modal {
 
 	private updateApplyLabel(): void {
 		if (!this.applyButton) return;
-		const label = this.opts.applyLabel ?? "Apply";
+		const label = this.opts.applyLabel ?? t("Apply");
 		const count = this.selectedCount();
 		this.applyButton.setText(`${label} (${count})`);
 		this.applyButton.toggleAttribute("disabled", count === 0);

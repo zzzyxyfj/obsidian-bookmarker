@@ -5,6 +5,7 @@ import { normalizeUrl } from "./duplicates";
 import { OrganizeModal, OrganizeRow, OrganizeSelection } from "./organize-modal";
 import { bookmarkNoteFiles } from "./organize-scan";
 import { normalizeTags } from "./tags";
+import { t } from "./i18n";
 
 interface DedupNote {
 	file: TFile;
@@ -46,7 +47,7 @@ export async function deduplicateBookmarks(plugin: BookmarkerPlugin): Promise<vo
 
 	const duplicateGroups = [...groups.values()].filter((g) => g.length > 1);
 	if (duplicateGroups.length === 0) {
-		new Notice("Bookmarker: no duplicate bookmarks found.");
+		new Notice(t("Bookmarker: no duplicate bookmarks found."));
 		return;
 	}
 
@@ -62,7 +63,9 @@ export async function deduplicateBookmarks(plugin: BookmarkerPlugin): Promise<vo
 				row: {
 					id: victim.file.path,
 					label: victim.title,
-					detail: `Duplicate of "${keeper.title}": merge tags/notes, then delete`,
+					detail: t('Duplicate of "{keeper}": merge tags/notes, then delete', {
+						keeper: keeper.title,
+					}),
 					selected: true,
 					destructive: true,
 				},
@@ -72,10 +75,13 @@ export async function deduplicateBookmarks(plugin: BookmarkerPlugin): Promise<vo
 
 	const byId = new Map(rows.map((r) => [r.row.id, r]));
 	new OrganizeModal(app, {
-		title: "Deduplicate bookmarks",
-		intro: `${rows.length} duplicate note(s) across ${duplicateGroups.length} group(s). Checked notes are merged into the kept note and deleted.`,
+		title: t("Deduplicate bookmarks"),
+		intro: t(
+			"{count} duplicate note(s) across {groups} group(s). Checked notes are merged into the kept note and deleted.",
+			{ count: rows.length, groups: duplicateGroups.length },
+		),
 		rows: rows.map((r) => r.row),
-		applyLabel: "Merge & delete",
+		applyLabel: t("Merge & delete"),
 		onApply: (selected) => applyDedup(plugin, byId, selected),
 	}).open();
 }
@@ -105,12 +111,18 @@ async function applyDedup(
 	// Trashing the whole batch at once lets two victims sharing one cover release it.
 	const result = await trashBookmarks(plugin, merged);
 	failed += result.failed;
-	const tail = failed ? `, ${failed} failed` : "";
+	const tail = failed ? t(", {failed} failed", { failed }) : "";
 	const covers = result.coversRemoved
-		? `, ${result.coversRemoved} cover${result.coversRemoved === 1 ? "" : "s"} reclaimed`
+		? result.coversRemoved === 1
+			? t(", {count} cover reclaimed", { count: result.coversRemoved })
+			: t(", {count} covers reclaimed", { count: result.coversRemoved })
 		: "";
 	new Notice(
-		`Bookmarker: merged & deleted ${result.trashed.length} duplicate(s)${tail}${covers}.`,
+		t("Bookmarker: merged & deleted {count} duplicate(s){tail}{covers}.", {
+			count: result.trashed.length,
+			tail,
+			covers,
+		}),
 	);
 }
 

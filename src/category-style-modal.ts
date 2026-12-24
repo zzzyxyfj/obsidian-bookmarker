@@ -1,4 +1,5 @@
 import { App, Modal, Setting, TextComponent, setIcon } from "obsidian";
+import { t } from "./i18n";
 
 interface CategoryStyleOptions {
 	/** Display name of the category ("Uncategorized" for root-level bookmarks). */
@@ -100,19 +101,19 @@ export class CategoryStyleModal extends Modal {
 
 	onOpen(): void {
 		const { contentEl } = this;
-		contentEl.createEl("h2", { text: `Category "${this.opts.category}"` });
+		contentEl.createEl("h2", { text: t('Category "{category}"', { category: this.opts.category }) });
 
 		const preview = contentEl.createDiv({ cls: "bookmarker-category-preview" });
 		this.previewEl = preview.createSpan({ cls: "bookmarker-category-icon" });
 		this.updatePreview();
 
 		new Setting(contentEl)
-			.setName("Icon")
-			.setDesc("Pick one below, or type an emoji or a Lucide icon name.")
+			.setName(t("Icon"))
+			.setDesc(t("Pick one below, or type an emoji or a Lucide icon name."))
 			.addText((text) => {
 				this.iconInput = text;
 				text
-					.setPlaceholder("🛒 or shopping-cart")
+					.setPlaceholder(t("🛒 or shopping-cart"))
 					.setValue(this.icon)
 					.onChange((value) => {
 						this.icon = value.trim();
@@ -121,7 +122,7 @@ export class CategoryStyleModal extends Modal {
 					});
 			});
 
-		const colorSetting = new Setting(contentEl).setName("Color");
+		const colorSetting = new Setting(contentEl).setName(t("Color"));
 		const swatches = colorSetting.controlEl.createDiv({ cls: "bookmarker-color-swatches" });
 		const mark = (selected: HTMLElement): void => {
 			swatches
@@ -141,7 +142,7 @@ export class CategoryStyleModal extends Modal {
 		}
 		const none = swatches.createSpan({
 			cls: "bookmarker-color-swatch bookmarker-color-none",
-			text: "None",
+			text: t("None"),
 		});
 		if (!this.color) none.addClass("is-selected");
 		none.addEventListener("click", () => {
@@ -152,7 +153,7 @@ export class CategoryStyleModal extends Modal {
 
 		const filter = contentEl.createEl("input", {
 			cls: "bookmarker-icon-filter",
-			attr: { type: "search", placeholder: "Filter icons…" },
+			attr: { type: "search", placeholder: t("Filter icons…") },
 		});
 		this.paletteEl = contentEl.createDiv({ cls: "bookmarker-icon-palette" });
 		this.buildPalette("");
@@ -161,7 +162,7 @@ export class CategoryStyleModal extends Modal {
 		new Setting(contentEl)
 			.addButton((button) =>
 				button
-					.setButtonText("Save")
+					.setButtonText(t("Save"))
 					.setCta()
 					.onClick(() => {
 						this.close();
@@ -169,12 +170,12 @@ export class CategoryStyleModal extends Modal {
 					}),
 			)
 			.addButton((button) =>
-				button.setButtonText("Reset").onClick(() => {
+				button.setButtonText(t("Reset")).onClick(() => {
 					this.close();
 					this.opts.onSave("", "");
 				}),
 			)
-			.addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()));
+			.addButton((button) => button.setButtonText(t("Cancel")).onClick(() => this.close()));
 	}
 
 	onClose(): void {

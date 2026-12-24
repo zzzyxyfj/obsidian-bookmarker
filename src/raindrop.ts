@@ -1,5 +1,6 @@
 import { requestUrl } from "obsidian";
 import { ImportItem } from "./import";
+import { t } from "./i18n";
 
 const API = "https://api.raindrop.io/rest/v1";
 const PER_PAGE = 50;
@@ -14,14 +15,17 @@ function auth(token: string): Record<string, string> {
 export async function testRaindropToken(
 	token: string,
 ): Promise<{ ok: boolean; detail: string }> {
-	if (!token) return { ok: false, detail: "no token set" };
+	if (!token) return { ok: false, detail: t("no token set") };
 	try {
 		const res = await requestUrl({ url: `${API}/user`, headers: auth(token), throw: false });
 		if (res.status >= 200 && res.status < 300) {
 			const name = isObject(res.json) && isObject(res.json.user) ? str(res.json.user.fullName) : "";
-			return { ok: true, detail: name ? `user ${name}` : "token valid" };
+			return {
+				ok: true,
+				detail: name ? t("user {name}", { name }) : t("token valid"),
+			};
 		}
-		if (res.status === 401) return { ok: false, detail: "HTTP 401: invalid token" };
+		if (res.status === 401) return { ok: false, detail: t("HTTP 401: invalid token") };
 		return { ok: false, detail: `HTTP ${res.status}` };
 	} catch (error) {
 		return { ok: false, detail: error instanceof Error ? error.message : String(error) };
@@ -45,7 +49,7 @@ export async function fetchRaindropItems(
 			throw: false,
 		});
 		if (res.status < 200 || res.status >= 300) {
-			throw new Error(`Raindrop API error (HTTP ${res.status})`);
+			throw new Error(t("Raindrop API error (HTTP {status})", { status: res.status }));
 		}
 		const batch = isObject(res.json) && Array.isArray(res.json.items) ? res.json.items : [];
 		for (const raw of batch) {

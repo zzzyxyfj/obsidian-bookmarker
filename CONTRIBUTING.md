@@ -45,6 +45,7 @@ Releases are built and signed in CI. Pushing a semver tag (for example `0.1.5`) 
 
 ## Security and privacy
 
-- Never log the API key or full request bodies.
-- The key lives in plaintext in `data.json`. Anything touching it has to keep that in mind.
+- Never log API keys, tokens, or full request bodies.
+- Secrets live in Obsidian's Keychain (`app.secretStorage`, minAppVersion 1.11.4+) through `src/secrets.ts`; `data.json` only stores the selected secret IDs. Never write plaintext keys to `data.json`, and never log secret values.
 - New outbound requests should degrade gracefully when the service is down or blocked.
+- User-facing strings must go through `t()` (`src/i18n.ts`) with both English and Chinese entries; `test/i18n.test.ts` enforces coverage.

@@ -1,6 +1,7 @@
 import { App, Modal, Setting } from "obsidian";
 import type BookmarkerPlugin from "./main";
 import { isHttpUrl } from "./url-safety";
+import { t } from "./i18n";
 
 /**
  * Capture modal: manual URL entry with inline validation.
@@ -26,7 +27,7 @@ export class CaptureModal extends Modal {
 
 	onOpen(): void {
 		const { contentEl } = this;
-		contentEl.createEl("h2", { text: "Bookmark a URL" });
+		contentEl.createEl("h2", { text: t("Bookmark a URL") });
 
 		const errorEl = contentEl.createEl("p", {
 			cls: "bookmarker-modal-error",
@@ -34,7 +35,7 @@ export class CaptureModal extends Modal {
 
 		const submit = () => {
 			if (!this.isValidUrl(this.url)) {
-				errorEl.setText("Enter a valid HTTP(s) URL.");
+				errorEl.setText(t("Enter a valid HTTP(s) URL."));
 				return;
 			}
 			this.close();
@@ -42,8 +43,8 @@ export class CaptureModal extends Modal {
 		};
 
 		new Setting(contentEl)
-			.setName("URL")
-			.setDesc("Paste the page address you want to bookmark.")
+			.setName(t("URL"))
+			.setDesc(t("Paste the page address you want to bookmark."))
 			.addText((text) => {
 				text
 					.setPlaceholder("https://example.com/article")
@@ -64,10 +65,10 @@ export class CaptureModal extends Modal {
 
 		new Setting(contentEl)
 			.addButton((button) =>
-				button.setButtonText("Save").setCta().onClick(submit),
+				button.setButtonText(t("Save")).setCta().onClick(submit),
 			)
 			.addButton((button) =>
-				button.setButtonText("Cancel").onClick(() => this.close()),
+				button.setButtonText(t("Cancel")).onClick(() => this.close()),
 			);
 	}
 
