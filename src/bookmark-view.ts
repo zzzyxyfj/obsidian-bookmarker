@@ -45,7 +45,13 @@ import {
 } from "./bookmark-data";
 import { renderCategoryIcon } from "./category-icon";
 import { parseWikilink, resolveCover } from "./cover";
-import { trashBookmarks } from "./cover-gc";
+import {
+	emptyBookmarkerTrash,
+	permanentlyDeleteTrashBookmarks,
+	trashBookmarks,
+} from "./cover-gc";
+import { loadTrashItems, restoreTrashNote } from "./trash";
+import type { TrashItem } from "./trash";
 import { removeCover, saveCoverToVault, setCoverFromVault } from "./save-cover";
 import { fetchHtml, parseMetadata } from "./metadata";
 import { internalFolderPaths, readCategoryFolders, readTaxonomy } from "./taxonomy";
@@ -127,6 +133,10 @@ export class BookmarkView extends ItemView {
 	private viewMode: "categories" | "cards" = "categories";
 	/** The category (folder, "" = Uncategorized) entered from a tile, else null. */
 	private activeCategory: string | null = null;
+	/** Whether the right pane shows Bookmarker's in-plugin Trash instead of a category. */
+	private showingTrash = false;
+	/** Deleted bookmarks found under `<root>/_trash`, refreshed with the bookmark scan. */
+	private trashItems: TrashItem[] = [];
 	/** When inside a category, whether search/filters span all bookmarks or just that category. */
 	private searchScope: "global" | "category" = "category";
 	/** Whether the (potentially large) tag filter panel is expanded. */
@@ -303,6 +313,19 @@ export class BookmarkView extends ItemView {
 			this.rebuild();
 			return;
 		}
+		if (this.showingTrash) {
+			if (this.isTreeMode()) {
+				if (this.treeSidebarEl?.isConnected && this.treeMainEl?.isConnected) {
+					this.renderTreeSidebar();
+					this.renderTreeMain();
+				} else {
+					this.rebuild();
+				}
+			} else {
+				this.rebuild();
+			}
+			return;
+		}
 		if (this.isTreeMode()) {
 			if (this.treeSidebarEl?.isConnected && this.treeMainEl?.isConnected) {
 				this.renderTreeSidebar();
@@ -342,6 +365,7 @@ export class BookmarkView extends ItemView {
 
 	/** Redraw after the category navigation setting changes to cards or tree. */
 	refreshCategoryLayout(): void {
+		this.showingTrash = false;
 		this.viewMode = "categories";
 		this.rebuild();
 	}
@@ -353,6 +377,7 @@ export class BookmarkView extends ItemView {
 
 	/** Filter the board to a single domain (www-insensitive) and redraw. */
 	filterByDomain(domain: string): void {
+		this.showingTrash = false;
 		this.domainFilter = domain.toLowerCase().replace(/^www\./, "");
 		this.viewMode = "cards";
 		this.rebuild();
@@ -360,6 +385,7 @@ export class BookmarkView extends ItemView {
 
 	/** Drill into one category ("" = Uncategorized) and redraw, as clicking its tile does. */
 	filterByCategory(category: string): void {
+		this.showingTrash = false;
 		this.activeCategory = category;
 		this.searchScope = "category";
 		this.domainFilter = "";
@@ -528,6 +554,10 @@ export class BookmarkView extends ItemView {
 			this.renderTreeLayout();
 			return;
 		}
+		if (this.showingTrash) {
+			this.renderTrashView(this.contentEl, true);
+			return;
+		}
 		// Domain/related drilldowns are inherently card views; force cards mode for them.
 		if (this.viewMode === "categories" && !this.domainFilter && !this.relatedTo) {
 			this.renderCategories();
@@ -673,6 +703,10 @@ export class BookmarkView extends ItemView {
 		const main = this.treeMainEl;
 		if (!main) return;
 		main.empty();
+		if (this.showingTrash) {
+			this.renderTrashView(main, false);
+			return;
+		}
 		this.renderToolbar(main);
 		this.subcategoriesEl = null;
 		this.gridEl = main.createDiv({ cls: this.itemsContainerClass() });
@@ -711,7 +745,7 @@ export class BookmarkView extends ItemView {
 			count: visible.length,
 			depth: 0,
 			icon: "library",
-			active: this.activeCategory === null,
+			active: this.activeCategory === null && !this.showingTrash,
 			onSelect: () => this.selectTreeCategory(null),
 		});
 		this.renderTreeRow(sidebar, {
@@ -719,9 +753,18 @@ export class BookmarkView extends ItemView {
 			count: uncategorized?.directCount ?? 0,
 			depth: 0,
 			icon: "inbox",
-			active: this.activeCategory === "",
+			active: this.activeCategory === "" && !this.showingTrash,
 			onSelect: () => this.selectTreeCategory(""),
 			dropCategoryPath: "",
+		});
+		this.renderTreeRow(sidebar, {
+			label: t("Trash"),
+			count: this.trashItems.length,
+			depth: 0,
+			icon: "trash-2",
+			active: this.showingTrash,
+			onSelect: () => this.showTrash(),
+			onMenu: (event) => this.showTrashMenu(event),
 		});
 		const actions = sidebar.createDiv({ cls: "bookmarker-tree-actions" });
 		const newCategory = actions.createEl("button", {
@@ -1547,6 +1590,7 @@ export class BookmarkView extends ItemView {
 
 	/** Select a tree category (null = All bookmarks, "" = Uncategorized) in place. */
 	private selectTreeCategory(category: string | null): void {
+		this.showingTrash = false;
 		this.selected.clear();
 		this.activeCategory = category;
 		this.searchScope = category === null ? "global" : "category";
@@ -2070,6 +2114,7 @@ export class BookmarkView extends ItemView {
 			text: t("▦ All cards"),
 		});
 		allCards.addEventListener("click", () => {
+			this.showingTrash = false;
 			this.viewMode = "cards";
 			this.activeCategory = null;
 			this.searchScope = "global";
@@ -2100,6 +2145,12 @@ export class BookmarkView extends ItemView {
 		const refresh = header.createEl("button", { cls: "bookmarker-toolbar-btn", text: t("Refresh") });
 		refresh.addEventListener("click", () => this.rebuild());
 		this.renderAddBookmarkControl(header, undefined);
+		const trashBtn = header.createEl("button", {
+			cls: "bookmarker-toolbar-btn",
+			text: `${t("Trash")} (${this.trashItems.length})`,
+			attr: { type: "button", title: t("Open Trash") },
+		});
+		trashBtn.addEventListener("click", () => this.showTrash());
 
 		const tree = this.categoryTree();
 
@@ -2202,6 +2253,206 @@ export class BookmarkView extends ItemView {
 		}).open();
 	}
 
+	/** Open Bookmarker's Trash in the right pane (tree sidebar) or as a full view (cards mode). */
+	private showTrash(): void {
+		this.loadBookmarks();
+		this.showingTrash = true;
+		this.selected.clear();
+		this.activeCategory = null;
+		this.relatedTo = null;
+		this.domainFilter = "";
+		this.search = "";
+		if (
+			this.isTreeMode() &&
+			this.treeSidebarEl?.isConnected &&
+			this.treeMainEl?.isConnected
+		) {
+			this.renderTreeSidebar();
+			this.renderTreeMain();
+		} else {
+			this.rebuild();
+		}
+	}
+
+	private showTrashMenu(event: MouseEvent): void {
+		const menu = new Menu();
+		menu.addItem((item) =>
+			item
+				.setTitle(t("Open Trash"))
+				.setIcon("trash-2")
+				.onClick(() => this.showTrash()),
+		);
+		menu.addItem((item) =>
+			item
+				.setTitle(t("Empty Trash"))
+				.setIcon("trash")
+				.onClick(() => this.confirmEmptyTrash()),
+		);
+		menu.showAtMouseEvent(event);
+	}
+
+	/** Reload data and redraw the sidebar/Trash pane after a restore or permanent delete. */
+	private refreshAfterTrashChange(): void {
+		this.loadBookmarks();
+		if (this.isTreeMode()) {
+			if (this.treeSidebarEl?.isConnected && this.treeMainEl?.isConnected) {
+				this.renderTreeSidebar();
+				this.renderTreeMain();
+			} else {
+				this.rebuild();
+			}
+		} else {
+			this.rebuild();
+		}
+	}
+
+	/** Render Bookmarker's Trash view. `standalone` adds a Back button when not in tree layout. */
+	private renderTrashView(container: HTMLElement, standalone: boolean): void {
+		const toolbar = container.createDiv({ cls: "bookmarker-toolbar" });
+		if (standalone) {
+			const back = toolbar.createEl("button", {
+				cls: "bookmarker-toolbar-btn",
+				text: t("← Categories"),
+				attr: { type: "button" },
+			});
+			back.addEventListener("click", () => {
+				this.showingTrash = false;
+				this.viewMode = "categories";
+				this.activeCategory = null;
+				this.rebuild();
+			});
+		}
+		toolbar.createSpan({ cls: "bookmarker-board-title", text: t("Trash") });
+		const count = this.trashItems.length;
+		toolbar.createSpan({
+			cls: "bookmarker-count",
+			text:
+				count === 1
+					? t("{count} bookmark", { count })
+					: t("{count} bookmarks", { count }),
+		});
+		const emptyBtn = toolbar.createEl("button", {
+			cls: "bookmarker-toolbar-btn mod-warning",
+			text: t("Empty Trash"),
+			attr: { type: "button" },
+		});
+		emptyBtn.disabled = count === 0;
+		emptyBtn.addEventListener("click", () => this.confirmEmptyTrash());
+
+		const list = container.createDiv({ cls: "bookmarker-trash-list" });
+		if (count === 0) {
+			list.createDiv({ cls: "bookmarker-empty", text: t("Trash is empty.") });
+			return;
+		}
+		for (const item of this.trashItems) this.renderTrashRow(list, item);
+	}
+
+	private renderTrashRow(container: HTMLElement, item: TrashItem): void {
+		const row = container.createDiv({ cls: "bookmarker-trash-row" });
+		const cover = row.createDiv({ cls: "bookmarker-trash-cover" });
+		const source = resolveCover(this.app, item.image, item.file.path);
+		if (source.kind !== "none") {
+			cover.createEl("img", {
+				attr: { src: source.src, loading: "lazy", draggable: "false" },
+			});
+		} else {
+			cover.setText(item.domain || t("No cover"));
+		}
+		const body = row.createDiv({ cls: "bookmarker-trash-body" });
+		body.createDiv({ cls: "bookmarker-trash-title", text: item.title });
+		const meta = body.createDiv({ cls: "bookmarker-trash-meta" });
+		if (item.domain) {
+			meta.createSpan({ cls: "bookmarker-trash-domain", text: item.domain });
+		}
+		meta.createSpan({
+			cls: "bookmarker-trash-folder",
+			text: t("Original folder: {folder}", {
+				folder: item.originalFolder || t("Uncategorized"),
+			}),
+		});
+
+		const actions = row.createDiv({ cls: "bookmarker-trash-actions" });
+		const restore = actions.createEl("button", {
+			cls: "bookmarker-toolbar-btn",
+			text: t("Restore"),
+			attr: { type: "button" },
+		});
+		restore.addEventListener("click", () => void this.restoreTrashItem(item));
+		const remove = actions.createEl("button", {
+			cls: "bookmarker-toolbar-btn mod-warning",
+			text: t("Delete permanently"),
+			attr: { type: "button" },
+		});
+		remove.addEventListener("click", () => this.confirmPermanentTrashDelete(item));
+	}
+
+	private async restoreTrashItem(item: TrashItem): Promise<void> {
+		try {
+			await restoreTrashNote(this.app, this.plugin.settings.rootFolder, item.file);
+			new Notice(t("Restored bookmark: {name}", { name: item.title }));
+			this.refreshAfterTrashChange();
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			new Notice(t("Restore failed: {msg}", { msg }));
+		}
+	}
+
+	private confirmPermanentTrashDelete(item: TrashItem): void {
+		new ConfirmModal(this.app, {
+			title: t("Delete permanently"),
+			message: t(
+				"Delete this bookmark permanently? It cannot be restored from Bookmarker's Trash afterward.",
+			),
+			confirmLabel: t("Delete permanently"),
+			onConfirm: () => void this.permanentlyDeleteTrashFiles([item.file]),
+		}).open();
+	}
+
+	private async permanentlyDeleteTrashFiles(files: TFile[]): Promise<void> {
+		const result = await permanentlyDeleteTrashBookmarks(this.plugin, files);
+		if (result.deleted > 0) {
+			new Notice(
+				t("Bookmarker: permanently deleted {count} bookmark(s).", {
+					count: result.deleted,
+				}),
+			);
+		}
+		if (result.failed > 0) {
+			new Notice(t("Delete failed — see the console for details."));
+		}
+		this.refreshAfterTrashChange();
+	}
+
+	private confirmEmptyTrash(): void {
+		const count = this.trashItems.length;
+		if (count === 0) {
+			new Notice(t("Trash is empty."));
+			return;
+		}
+		new ConfirmModal(this.app, {
+			title: t("Empty Trash"),
+			message: t(
+				"Empty Trash? {count} bookmark(s) will be removed permanently from Bookmarker's Trash.",
+				{ count },
+			),
+			confirmLabel: t("Empty Trash"),
+			onConfirm: () => void this.emptyTrash(),
+		}).open();
+	}
+
+	private async emptyTrash(): Promise<void> {
+		const result = await emptyBookmarkerTrash(this.plugin);
+		if (result.deleted > 0) {
+			new Notice(
+				t("Bookmarker: emptied Trash ({count}).", { count: result.deleted }),
+			);
+		}
+		if (result.failed > 0) {
+			new Notice(t("Delete failed — see the console for details."));
+		}
+		this.refreshAfterTrashChange();
+	}
+
 	private loadBookmarks(): void {
 		const root = normalizePath(this.plugin.settings.rootFolder);
 		const rootChanged = this.fullTextRoot !== root;
@@ -2213,6 +2464,7 @@ export class BookmarkView extends ItemView {
 			this.fullTextIndex.clear();
 		}
 		this.items = loadBookmarks(this.app, this.plugin.settings);
+		this.trashItems = loadTrashItems(this.app, this.plugin.settings);
 		this.applyFullTextToItems();
 		if (rootChanged || (!this.fullTextReady && !this.fullTextBuilding)) {
 			void this.ensureFullTextIndex();
@@ -3088,8 +3340,14 @@ export class BookmarkView extends ItemView {
 	}
 
 	private bindOpenAndMenu(el: HTMLElement, item: BookmarkItem): void {
-		el.addEventListener("click", () => {
-			void this.app.workspace.getLeaf(false).openFile(item.file);
+		el.addEventListener("click", (event) => {
+			// Default click opens the saved URL in the system default browser;
+			// Ctrl/Cmd-click keeps direct access to the bookmark note.
+			if (event.ctrlKey || event.metaKey || !isHttpUrl(item.url)) {
+				void this.app.workspace.getLeaf(false).openFile(item.file);
+				return;
+			}
+			window.open(item.url, "_blank");
 		});
 
 		el.addEventListener("contextmenu", (event) => {
@@ -3271,6 +3529,12 @@ export class BookmarkView extends ItemView {
 		);
 		menu.addItem((i) =>
 			i
+				.setTitle(t("Open note"))
+				.setIcon("file-text")
+				.onClick(() => void this.app.workspace.getLeaf(false).openFile(item.file)),
+		);
+		menu.addItem((i) =>
+			i
 				.setTitle(t("Read article"))
 				.setIcon("book-open")
 				.onClick(() => new ReaderModal(this.app, item).open()),
@@ -3381,6 +3645,7 @@ export class BookmarkView extends ItemView {
 
 	/** Enter related mode: the board shows the bookmarks related to this one. */
 	private showRelated(item: BookmarkItem): void {
+		this.showingTrash = false;
 		this.relatedTo = item;
 		this.viewMode = "cards";
 		this.rebuild();
@@ -3468,9 +3733,10 @@ export class BookmarkView extends ItemView {
 	}
 
 	private async deleteBookmark(item: BookmarkItem): Promise<void> {
-		// The board auto-refreshes from the vault delete event. A downloaded cover
-		// nothing else points at goes with the note.
+		// Soft-delete into Bookmarker's Trash; the board auto-refreshes from vault events.
+		const oldPath = item.file.path;
 		const { failed } = await trashBookmarks(this.plugin, [item.file]);
+		if (!failed) this.selected.delete(oldPath);
 		if (failed) new Notice(t("Delete failed — see the console for details."));
 	}
 
@@ -3497,11 +3763,11 @@ export class BookmarkView extends ItemView {
 			(i) => i.broken && this.selected.has(i.file.path),
 		);
 		if (targets.length === 0) return;
-		const { trashed, failed } = await trashBookmarks(
+		const { trashedPaths, failed } = await trashBookmarks(
 			this.plugin,
 			targets.map((item) => item.file),
 		);
-		for (const file of trashed) this.selected.delete(file.path);
+		for (const path of trashedPaths) this.selected.delete(path);
 		if (failed > 0)
 			new Notice(
 				failed === 1

@@ -2,25 +2,43 @@ import { App, TFile } from "obsidian";
 import type BookmarkerPlugin from "./main";
 import type { BookmarkerSettings } from "./settings";
 import { coverValue, isImageFile, parseWikilink } from "./cover";
+import {
+	cleanupEmptyTrashFolders,
+	loadTrashItems,
+	moveNoteToTrash,
+} from "./trash";
 
 /**
- * Deleting a bookmark used to leave its downloaded cover in `_assets/` forever.
- * Every path that trashes a bookmark note goes through `trashBookmarks`, which
- * reclaims a cover only when this plugin downloaded it and nothing else still
- * points at it.
+ * Bookmark deletion moves notes into the plugin's own `_trash` folder (preserving
+ * their relative folder for restore); downloaded covers stay in `_assets` while a
+ * note sits in Trash so restoring it keeps its cover. Covers are reclaimed only
+ * when notes are permanently removed from Trash.
+ *
+ * Every path that deletes a bookmark note goes through `trashBookmarks` (soft
+ * delete) or `permanentlyDeleteTrashBookmarks` / `emptyBookmarkerTrash`.
  */
 
 export interface TrashResult {
-	/** Notes actually trashed, in call order. */
+	/** Notes moved to Trash, in call order (their `file.path` is now the trash path). */
 	trashed: TFile[];
-	/** Notes whose deletion threw; already logged. */
+	/** Notes whose move threw; already logged. */
 	failed: number;
+	/** Always 0: covers are kept until a Trash item is permanently deleted. */
 	coversRemoved: number;
-	/** Vault paths actually moved to trash (notes). */
+	/** Original vault paths moved to Trash. */
 	trashedPaths: string[];
-	/** Vault paths whose deletion failed. */
+	/** Vault paths whose move failed. */
 	failedPaths: string[];
-	/** Covers actually moved to trash. */
+	/** Always empty: covers are kept until a Trash item is permanently deleted. */
+	coversRemovedPaths: string[];
+}
+
+export interface PermanentDeleteResult {
+	deleted: number;
+	deletedPaths: string[];
+	failed: number;
+	failedPaths: string[];
+	coversRemoved: number;
 	coversRemovedPaths: string[];
 }
 
@@ -58,42 +76,71 @@ export function coverAsset(app: App, note: TFile): TFile | null {
 }
 
 /**
- * Trash the notes, then any cover only they referenced. Never throws: a failure on
- * one note is counted and the rest proceed, and a cover that cannot be trashed
- * leaves the already-successful note deletion untouched.
+ * Soft-delete notes into the plugin's Trash folder. Covers are intentionally NOT
+ * swept here so restoring a note keeps its cover; the Trash view handles permanent
+ * deletion via `permanentlyDeleteTrashBookmarks`/`emptyBookmarkerTrash`.
+ * Never throws: a failure on one note is counted and the rest proceed.
  */
 export async function trashBookmarks(
 	plugin: BookmarkerPlugin,
 	notes: TFile[],
 ): Promise<TrashResult> {
 	const { app, settings } = plugin;
-	// Read the covers before anything is trashed — a deleted note's frontmatter is
-	// no longer readable, and the metadata cache updates on its own schedule.
+	const trashed: TFile[] = [];
+	const trashedPaths: string[] = [];
+	const failedPaths: string[] = [];
+	for (const note of notes) {
+		const oldPath = note.path;
+		try {
+			await moveNoteToTrash(app, settings.rootFolder, note);
+			trashed.push(note);
+			trashedPaths.push(oldPath);
+		} catch (error) {
+			failedPaths.push(oldPath);
+			console.warn(`[bookmarker] move to Trash failed for ${oldPath}:`, error);
+		}
+	}
+	return {
+		trashed,
+		failed: failedPaths.length,
+		coversRemoved: 0,
+		trashedPaths,
+		failedPaths,
+		coversRemovedPaths: [],
+	};
+}
+
+/**
+ * Permanently remove notes already in the plugin's Trash (sent to Obsidian's
+ * configured deleted-files location), then reclaim downloaded covers that no
+ * remaining note references. Also prunes empty folders inside `_trash`.
+ */
+export async function permanentlyDeleteTrashBookmarks(
+	plugin: BookmarkerPlugin,
+	notes: TFile[],
+): Promise<PermanentDeleteResult> {
+	const { app, settings } = plugin;
+	// Read covers before anything is removed — a deleted note's frontmatter is gone.
 	const covers = new Map<string, TFile>();
 	for (const note of notes) {
 		const asset = coverAsset(app, note);
 		if (asset && isDownloadedAsset(asset.path, settings)) covers.set(asset.path, asset);
 	}
 
-	const trashed: TFile[] = [];
+	const deletedPaths: string[] = [];
 	const failedPaths: string[] = [];
-	let failed = 0;
 	for (const note of notes) {
+		const path = note.path;
 		try {
-			// Recoverable: honours the user's "Deleted files" preference.
 			await app.fileManager.trashFile(note);
-			trashed.push(note);
+			deletedPaths.push(path);
 		} catch (error) {
-			failed++;
-			failedPaths.push(note.path);
-			console.warn(`[bookmarker] delete failed for ${note.path}:`, error);
+			failedPaths.push(path);
+			console.warn(`[bookmarker] permanent delete failed for ${path}:`, error);
 		}
 	}
 
-	// Excluding the paths just trashed makes this correct whether or not the cache
-	// has caught up. A note whose deletion failed still holds its cover, so its
-	// asset is found by the scan below and kept.
-	const removed = new Set(trashed.map((file) => file.path));
+	const removed = new Set(deletedPaths);
 	let coversRemoved = 0;
 	const coversRemovedPaths: string[] = [];
 	let registryChanged = false;
@@ -113,15 +160,27 @@ export async function trashBookmarks(
 		}
 	}
 	if (registryChanged) await plugin.saveSettings();
+	await cleanupEmptyTrashFolders(app, settings.rootFolder);
 
 	return {
-		trashed,
-		failed,
-		coversRemoved,
-		trashedPaths: trashed.map((f) => f.path),
+		deleted: deletedPaths.length,
+		deletedPaths,
+		failed: failedPaths.length,
 		failedPaths,
+		coversRemoved,
 		coversRemovedPaths,
 	};
+}
+
+/** Permanently delete every bookmark currently in the plugin's Trash. */
+export async function emptyBookmarkerTrash(
+	plugin: BookmarkerPlugin,
+): Promise<PermanentDeleteResult> {
+	const items = loadTrashItems(plugin.app, plugin.settings);
+	return permanentlyDeleteTrashBookmarks(
+		plugin,
+		items.map((item) => item.file),
+	);
 }
 
 /**

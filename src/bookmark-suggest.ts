@@ -1,5 +1,6 @@
 import { App, FuzzySuggestModal, normalizePath, TFile } from "obsidian";
 import { BookmarkerSettings } from "./settings";
+import { isInTrash } from "./trash";
 import { t } from "./i18n";
 
 export interface BookmarkRef {
@@ -14,6 +15,7 @@ export function listBookmarkFiles(app: App, settings: BookmarkerSettings): Bookm
 	const out: BookmarkRef[] = [];
 	for (const file of app.vault.getMarkdownFiles()) {
 		if (file.path !== root && !file.path.startsWith(prefix)) continue;
+		if (isInTrash(file.path, settings.rootFolder)) continue;
 		const fm = app.metadataCache.getFileCache(file)?.frontmatter;
 		if (!fm || fm.source !== "obsidian-bookmarker") continue;
 		// No session/lock state reaches this global command, so hidden must mean hidden,

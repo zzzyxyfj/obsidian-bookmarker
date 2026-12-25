@@ -32,7 +32,7 @@ const INSTRUCTIONS = [
 	"Start with status and get_taxonomy; reuse existing folders and tags when organizing.",
 	"For a batch of URLs, call capture_bookmarks once (up to 2000 items, single strings or {url, overrides}). It waits briefly; if the result is still running, follow nextAction and call get_job with the same jobId and waitMs 25000. Do not resubmit the same URLs.",
 	"list_bookmarks may lag a few seconds behind disk (Obsidian metadata cache); trust the paths returned by capture results or use get_bookmarks for fresh reads.",
-	"update_bookmarks, rename_tag, delete_tag and delete_bookmarks default to dry-run: inspect the preview, then call again with apply:true. delete_bookmarks moves notes to Obsidian's trash.",
+	"update_bookmarks, rename_tag, delete_tag and delete_bookmarks default to dry-run: inspect the preview, then call again with apply:true. delete_bookmarks moves notes into Bookmarker's Trash (restorable from the board's Trash view).",
 	"Single-item capture_bookmark jobs jump ahead of batch items between items. If a job call was interrupted, list_jobs / get_job can recover it.",
 	"Never invent vault paths; use paths returned by the tools.",
 ].join("\n");
@@ -378,7 +378,7 @@ export function createBookmarkerMcpServer(client: AgentClient = new AgentClient(
 		"delete_bookmarks",
 		{
 			description:
-				"Move 1-200 bookmark notes to Obsidian's trash and remove orphaned plugin-downloaded covers. Defaults to a dry-run preview listing coversToRemove; pass apply:true to delete. Also obey the user's Obsidian 'Deleted files' setting.",
+				"Move 1-200 bookmark notes into Bookmarker's Trash (restorable from the board's Trash view; covers stay until Trash is emptied). Defaults to a dry-run preview; pass apply:true to delete.",
 			inputSchema: {
 				paths: z.array(z.string()).min(1).max(200),
 				apply: z.boolean().optional(),

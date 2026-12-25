@@ -6,6 +6,8 @@ All notable changes to Bookmarker are documented here. Versions follow the plugi
 ## Unreleased (after 0.3.0)
 
 ### Added
+- **In-plugin Trash (Raindrop-style)**: deleted bookmarks move to `<root>/_trash` with their original folder structure preserved and are hidden from the board, search, taxonomy, duplicate checks and API scans. The tree sidebar (and Categories header) gets a **Trash** entry with a live count; the Trash view lists deleted bookmarks with **Restore** (returns to the original folder, recreating it if needed), **Delete permanently** and **Empty Trash** (with confirmations). Downloaded covers stay in `_assets` while a note is in Trash so restore keeps its cover, and are reclaimed only when Trash items are permanently removed. The sidebar Trash menu offers Open Trash / Empty Trash; `src/trash.ts` holds path/load/move/restore helpers with tests.
+- **Click opens the default browser**: clicking a card, list row or headline row now opens the saved URL in the system default browser; Ctrl/Cmd-click opens the bookmark note instead, and the right-click menu gained an explicit **Open note** item alongside **Open URL**.
 - **Raindrop nested collections & migration**: Raindrop import builds nested folder paths from `parent.$id`; re-import moves old flat notes into the matching nested categories.
 - **Category management**: card / tree sidebar navigation (`categoryViewMode`), drag-and-drop ordering (`categoryOrder`), hierarchy moves, category merge, empty-category cleanup command, and a full category context menu.
 - **List / Headlines views**: `displayMode` adds `list` and `headlines` alongside the card grid; per-category layout, sort, and card-size overrides (`categoryPreferences`, `Layout & sort…` dialog) inherit global defaults.

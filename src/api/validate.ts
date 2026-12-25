@@ -137,6 +137,7 @@ export function validateTagList(raw: unknown, field = "tags"): string[] {
 }
 
 const INTERNAL_FOLDER = "_assets";
+const TRASH_FOLDER = "_trash";
 
 /** Validate a relative destination folder against root/internal folders. "" = root. */
 export function validateFolder(raw: unknown, settings: BookmarkerSettings): string {
@@ -161,6 +162,8 @@ export function validateFolder(raw: unknown, settings: BookmarkerSettings): stri
 	if (
 		sanitized === INTERNAL_FOLDER ||
 		sanitized.startsWith(`${INTERNAL_FOLDER}/`) ||
+		sanitized === TRASH_FOLDER ||
+		sanitized.startsWith(`${TRASH_FOLDER}/`) ||
 		(broken && (sanitized === broken || sanitized.startsWith(`${broken}/`)))
 	) {
 		throw new ApiError("invalid_field", `folder is managed internally and cannot be a destination: ${raw}`, 400, {

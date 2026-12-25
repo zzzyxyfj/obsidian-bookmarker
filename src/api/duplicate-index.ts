@@ -1,6 +1,7 @@
 import { App, getFrontMatterInfo, normalizePath, parseYaml } from "obsidian";
 import type { BookmarkerSettings } from "../settings";
 import { normalizeUrl } from "../duplicates";
+import { isInTrash } from "../trash";
 
 export interface DuplicateHit {
 	path: string;
@@ -101,7 +102,7 @@ export async function buildDuplicateIndex(
 	const prefix = `${root}/`;
 	const files = app.vault
 		.getMarkdownFiles()
-		.filter((f) => f.path.startsWith(prefix))
+		.filter((f) => f.path.startsWith(prefix) && !isInTrash(f.path, settings.rootFolder))
 		.sort((a, b) => a.path.localeCompare(b.path));
 	for (const file of files) {
 		try {

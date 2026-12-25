@@ -35,6 +35,7 @@ void test("domain field validation: tags dedupe, internal/traversal folders reje
 	assert.equal(validateFolder("", settings), "");
 	assert.throws(() => validateFolder("../escape", settings));
 	assert.throws(() => validateFolder("_assets/foo", settings));
+	assert.throws(() => validateFolder("_trash/x", settings));
 	assert.throws(() => validateFolder("_broken/x", settings));
 
 	const base = validateCaptureOverrides({ folder: "Tech", tags: ["a"] }, settings);

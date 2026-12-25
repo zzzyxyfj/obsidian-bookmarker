@@ -1,6 +1,7 @@
 import { App, normalizePath, TFolder } from "obsidian";
 import { Taxonomy } from "./types";
 import { assetsFolder } from "./cover";
+import { trashFolderPath } from "./trash";
 
 /**
  * Read the vault's existing taxonomy so the classifier can reuse it: all tags
@@ -47,7 +48,11 @@ export function readCategoryFolders(
  * via settings, `brokenFolderName`). Exported for unit testing.
  */
 export function internalFolderPaths(root: string, brokenFolderName: string): string[] {
-	return [assetsFolder(root), normalizePath(`${root}/${brokenFolderName}`)];
+	return [
+		assetsFolder(root),
+		trashFolderPath(root),
+		normalizePath(`${root}/${brokenFolderName}`),
+	];
 }
 
 /** getTags() exists at runtime but is not in Obsidian's public typings. */

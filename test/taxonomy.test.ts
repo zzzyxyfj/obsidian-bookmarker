@@ -9,9 +9,9 @@ import {
 } from "../src/taxonomy";
 
 // BM-009: internal-folder-path computation is pure and fully testable.
-test("internalFolderPaths: resolves the assets folder and the configured broken folder under root", () => {
+test("internalFolderPaths: resolves the assets, trash and configured broken folders under root", () => {
 	const paths = internalFolderPaths("_bookmarks", "_broken");
-	assert.deepEqual(paths.sort(), ["_bookmarks/_assets", "_bookmarks/_broken"].sort());
+	assert.deepEqual(paths.sort(), ["_bookmarks/_assets", "_bookmarks/_broken", "_bookmarks/_trash"].sort());
 });
 
 test("internalFolderPaths: honors a user-customized broken-folder name", () => {
@@ -47,11 +47,12 @@ function makeFolder(path: string, children: unknown[] = []): TFolder {
 	return folder;
 }
 
-test("readTaxonomy: excludes _assets and the broken-folder from the offered taxonomy", () => {
+test("readTaxonomy: excludes _assets, _trash and the broken-folder from the offered taxonomy", () => {
 	const assets = makeFolder("_bookmarks/_assets");
+	const trash = makeFolder("_bookmarks/_trash");
 	const broken = makeFolder("_bookmarks/_broken");
 	const tech = makeFolder("_bookmarks/tech", [makeFolder("_bookmarks/tech/ai")]);
-	const root = makeFolder("_bookmarks", [assets, broken, tech]);
+	const root = makeFolder("_bookmarks", [assets, trash, broken, tech]);
 
 	const app = {
 		vault: {

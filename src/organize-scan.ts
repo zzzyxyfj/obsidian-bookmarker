@@ -1,5 +1,6 @@
 import { App, normalizePath, TFile } from "obsidian";
 import { BookmarkerSettings } from "./settings";
+import { isInTrash } from "./trash";
 
 /**
  * Every bookmark note in the vault: a markdown file under the root folder carrying
@@ -12,6 +13,7 @@ export function bookmarkNoteFiles(app: App, settings: BookmarkerSettings): TFile
 	const out: TFile[] = [];
 	for (const file of app.vault.getMarkdownFiles()) {
 		if (file.path !== root && !file.path.startsWith(prefix)) continue;
+		if (isInTrash(file.path, settings.rootFolder)) continue;
 		const fm = app.metadataCache.getFileCache(file)?.frontmatter;
 		if (fm?.source === "obsidian-bookmarker") out.push(file);
 	}

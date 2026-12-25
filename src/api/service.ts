@@ -22,10 +22,9 @@ import { sanitizeFileName, sanitizeFolderPath, ensureFolder } from "../note-writ
 import { normalizeTags } from "../tags";
 import { transformTagList } from "../tag-ops";
 import {
-	coverAsset,
-	planDeletionCovers,
 	trashBookmarks,
 } from "../cover-gc";
+import { isInTrash } from "../trash";
 import { isTimeoutError } from "../timeout";
 import { normalizeUrl } from "../duplicates";
 import { DuplicateIndex, buildDuplicateIndex } from "./duplicate-index";
@@ -303,6 +302,9 @@ export class AgentApiService {
 		if (!path.startsWith(`${root}/`)) {
 			throw new ApiError("invalid_path", `path is outside the bookmark root: ${rawPath}`);
 		}
+		if (isInTrash(path, this.settings.rootFolder)) {
+			throw new ApiError("not_found", `bookmark note is in Trash: ${path}`, 404);
+		}
 		const file = this.app.vault.getAbstractFileByPath(path);
 		if (!(file instanceof TFile)) {
 			throw new ApiError("not_found", `bookmark note not found: ${path}`, 404);
@@ -332,7 +334,7 @@ export class AgentApiService {
 		const prefix = `${root}/`;
 		const files = this.app.vault
 			.getMarkdownFiles()
-			.filter((f) => f.path.startsWith(prefix))
+			.filter((f) => f.path.startsWith(prefix) && !isInTrash(f.path, this.settings.rootFolder))
 			.sort((a, b) => a.path.localeCompare(b.path));
 		const out: Array<{ file: TFile; frontmatter: Record<string, unknown> }> = [];
 		for (const file of files) {
@@ -1233,28 +1235,23 @@ export class AgentApiService {
 				title: string;
 				url: string;
 				folder: string;
-				cover: string | null;
 			}> = [];
 			for (let i = 0; i < rawPaths.length; i++) {
 				try {
 					const note = await this.readBookmarkNote(rawPaths[i]);
-					const cover = coverAsset(this.app, note.file);
 					valid.push({
 						index: i,
 						file: note.file,
 						title: typeof note.frontmatter.title === "string" ? note.frontmatter.title : note.file.basename,
 						url: typeof note.frontmatter.url === "string" ? note.frontmatter.url : "",
 						folder: relFolderOf(note.file, this.settings.rootFolder),
-						cover: cover?.path ?? null,
 					});
 				} catch (error) {
 					items.push({ path: rawPaths[i], ok: false, error: errShape(error) });
 				}
 			}
-			const covers = valid.length
-				? planDeletionCovers(this.app, this.settings, valid.map((v) => v.file))
-				: [];
-			const coverSet = new Set(covers.map((c) => c.path));
+			// Delete now moves notes to Bookmarker's Trash and keeps covers until the
+			// Trash is emptied, so no cover is removed at this step.
 			for (const v of valid) {
 				items[v.index] = {
 					path: v.file.path,
@@ -1262,7 +1259,7 @@ export class AgentApiService {
 					title: v.title,
 					url: v.url,
 					folder: v.folder,
-					coversToRemove: v.cover && coverSet.has(v.cover) ? [v.cover] : [],
+					coversToRemove: [],
 				};
 			}
 			const flat = items.filter(Boolean);
@@ -1272,7 +1269,7 @@ export class AgentApiService {
 				summary: {
 					valid: valid.length,
 					invalid: flat.length - valid.length,
-					coversToRemove: covers.length,
+					coversToRemove: 0,
 				},
 			};
 		};

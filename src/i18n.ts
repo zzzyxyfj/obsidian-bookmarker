@@ -377,6 +377,22 @@ const zh: Record<string, string> = {
 	"Failed to update hidden: {msg}": "更新隐藏状态失败：{msg}",
 	"Move failed: {msg}": "移动失败：{msg}",
 	"Moved {count} bookmark(s) to {folder}.": "已将 {count} 个书签移动到 {folder}。",
+	"Trash": "废纸篓",
+	"Open Trash": "打开废纸篓",
+	"Empty Trash": "清空废纸篓",
+	"Trash is empty.": "废纸篓是空的。",
+	"Restore": "恢复",
+	"Delete permanently": "永久删除",
+	"Original folder: {folder}": "原位置：{folder}",
+	"Delete this bookmark permanently? It cannot be restored from Bookmarker's Trash afterward.":
+		"永久删除这个书签？删除后无法再从 Bookmarker 的废纸篓恢复。",
+	"Empty Trash? {count} bookmark(s) will be removed permanently from Bookmarker's Trash.":
+		"清空废纸篓？将永久移除 {count} 个书签。",
+	"Bookmarker: permanently deleted {count} bookmark(s).":
+		"Bookmarker：已永久删除 {count} 个书签。",
+	"Bookmarker: emptied Trash ({count}).": "Bookmarker：已清空废纸篓（{count} 个）。",
+	"Restored bookmark: {name}": "已恢复书签：{name}",
+	"Restore failed: {msg}": "恢复失败：{msg}",
 	"Fetching tags…": "正在获取标签…",
 	"Failed to update tags: {msg}": "更新标签失败：{msg}",
 	"Regenerate tags failed: {msg}": "重新生成标签失败：{msg}",

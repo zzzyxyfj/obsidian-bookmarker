@@ -1,4 +1,5 @@
 import { App, normalizePath, TFile } from "obsidian";
+import { isInTrash } from "./trash";
 
 const TRACKING_PARAM =
 	/^(utm_|ref$|ref_|fbclid$|gclid$|mc_|igshid$|si$|spm$|_hsenc$|_hsmi$)/i;
@@ -52,6 +53,7 @@ export function findDuplicate(
 	let normalized: TFile | null = null;
 	for (const file of app.vault.getMarkdownFiles()) {
 		if (file.path !== root && !file.path.startsWith(prefix)) continue;
+		if (isInTrash(file.path, rootFolder)) continue;
 		const fm = app.metadataCache.getFileCache(file)?.frontmatter;
 		if (!fm || fm.source !== "obsidian-bookmarker") continue;
 		const fmUrl = typeof fm.url === "string" ? fm.url : "";
@@ -75,6 +77,7 @@ export function countSameDomain(
 	let count = 0;
 	for (const file of app.vault.getMarkdownFiles()) {
 		if (file.path !== root && !file.path.startsWith(prefix)) continue;
+		if (isInTrash(file.path, rootFolder)) continue;
 		const fm = app.metadataCache.getFileCache(file)?.frontmatter;
 		if (!fm || fm.source !== "obsidian-bookmarker") continue;
 		const fmDomain = typeof fm.domain === "string" ? fm.domain : "";
