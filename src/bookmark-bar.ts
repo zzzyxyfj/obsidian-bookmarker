@@ -9,6 +9,7 @@ import {
 	loadBookmarks,
 } from "./bookmark-data";
 import { renderCategoryIcon } from "./category-icon";
+import { openExternalUrl } from "./external";
 import { isSafeRemoteUrl } from "./url-safety";
 import { t } from "./i18n";
 
@@ -224,7 +225,7 @@ export class BookmarkBar extends Component {
 			entry
 				.setTitle(t("Open URL"))
 				.setIcon("external-link")
-				.onClick(() => window.open(item.url, "_blank")),
+				.onClick(() => openExternalUrl(item.url)),
 		);
 		menu.addItem((entry) =>
 			entry
@@ -251,7 +252,7 @@ export class BookmarkBar extends Component {
 			void this.plugin.app.workspace.getLeaf(false).openFile(item.file);
 			return;
 		}
-		window.open(item.url, "_blank");
+		openExternalUrl(item.url);
 	}
 
 	private async unfavorite(item: BookmarkItem): Promise<void> {

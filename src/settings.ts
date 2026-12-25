@@ -27,6 +27,7 @@ import { ModelSuggestModal } from "./model-suggest";
 import { testRaindropToken } from "./raindrop";
 import { hashPassword, SetPasswordModal } from "./password-modal";
 import { setLanguage, t } from "./i18n";
+import { openExternalUrl } from "./external";
 import { sanitizeFolderPath } from "./note-writer";
 
 export interface SavedFilter {
@@ -385,7 +386,7 @@ export class BookmarkerSettingTab extends PluginSettingTab {
 			)
 			.addButton((button) =>
 				button.setButtonText("GitHub").onClick(() => {
-					window.open("https://github.com/Seraphli/obsidian-link-embed");
+					openExternalUrl("https://github.com/Seraphli/obsidian-link-embed");
 				}),
 			);
 

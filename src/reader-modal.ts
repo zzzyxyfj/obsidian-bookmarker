@@ -1,6 +1,7 @@
 import { App, Modal, Notice } from "obsidian";
 import type { BookmarkItem } from "./bookmark-data";
 import { HighlightModal } from "./highlight-modal";
+import { openExternalUrl } from "./external";
 import { t } from "./i18n";
 import { fetchHtml } from "./metadata";
 import { appendHighlight } from "./note-writer";
@@ -38,7 +39,7 @@ export class ReaderModal extends Modal {
 
 		const actions = header.createDiv({ cls: "bookmarker-reader-actions" });
 		const openBtn = actions.createEl("button", { text: t("Open original") });
-		openBtn.addEventListener("click", () => window.open(this.item.url, "_blank"));
+		openBtn.addEventListener("click", () => openExternalUrl(this.item.url));
 		const highlightBtn = actions.createEl("button", { text: t("Highlight selection") });
 		highlightBtn.addEventListener("click", () => this.promptHighlight());
 		const closeBtn = actions.createEl("button", { text: t("Close") });

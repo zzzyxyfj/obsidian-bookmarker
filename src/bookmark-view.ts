@@ -67,6 +67,7 @@ import { AnnotateModal } from "./annotate-modal";
 import { ManageTagModal } from "./manage-tag-modal";
 import { changeTagEverywhere, countTagUsage } from "./tag-ops";
 import { refreshBookmarkCard } from "./refresh-card";
+import { openExternalUrl } from "./external";
 import { BOOKMARK_DRAG_MIME, dragBookmarkPaths } from "./bookmark-dnd";
 import { hashPassword, PasswordPromptModal } from "./password-modal";
 import { ConfirmModal } from "./confirm-modal";
@@ -1721,7 +1722,7 @@ export class BookmarkView extends ItemView {
 		}
 		const limit = 40;
 		const batch = urls.slice(0, limit);
-		for (const url of batch) window.open(url, "_blank");
+		for (const url of batch) openExternalUrl(url);
 		new Notice(
 			batch.length < urls.length
 				? t("Opened {count} bookmarks (first 40 of {total}).", {
@@ -3347,7 +3348,7 @@ export class BookmarkView extends ItemView {
 				void this.app.workspace.getLeaf(false).openFile(item.file);
 				return;
 			}
-			window.open(item.url, "_blank");
+			openExternalUrl(item.url);
 		});
 
 		el.addEventListener("contextmenu", (event) => {
@@ -3525,7 +3526,7 @@ export class BookmarkView extends ItemView {
 			i
 				.setTitle(t("Open URL"))
 				.setIcon("external-link")
-				.onClick(() => window.open(item.url, "_blank")),
+				.onClick(() => openExternalUrl(item.url)),
 		);
 		menu.addItem((i) =>
 			i
