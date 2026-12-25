@@ -139,14 +139,24 @@ void test("matchesFilters: category scope excludes items outside the active cate
 	);
 });
 
-void test("matchesFilters: category scope includes nested subcategories", () => {
+void test("matchesFilters: category scope matches direct files only, not nested subcategories", () => {
 	const nested = makeItem({ folder: "Work/AI" });
+	const direct = makeItem({ folder: "Work" });
 	assert.equal(
 		matchesFilters(nested, baseOpts({ searchScope: "category", activeCategory: "Work" })),
+		false,
+	);
+	assert.equal(
+		matchesFilters(direct, baseOpts({ searchScope: "category", activeCategory: "Work" })),
 		true,
 	);
 	assert.equal(
 		matchesFilters(nested, baseOpts({ searchScope: "category", activeCategory: "Work/AI" })),
+		true,
+	);
+	// Global scope still includes nested items.
+	assert.equal(
+		matchesFilters(nested, baseOpts({ searchScope: "global", activeCategory: "Work" })),
 		true,
 	);
 	// Prefix must end at a path boundary: "Wor" is not the parent "Work".
@@ -252,7 +262,7 @@ void test("matchesFilters: reading status and due filters combine with existing 
 				readingFilter: "reading",
 				dueOnly: true,
 				searchScope: "category",
-				activeCategory: "Reading",
+				activeCategory: "Reading/Web",
 			}),
 		),
 		true,

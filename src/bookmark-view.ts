@@ -40,7 +40,6 @@ import {
 	CategoryNode,
 	collectExpandableCategoryPaths,
 	findCategoryNode,
-	isInCategory,
 	isUnderRoot,
 	loadBookmarks,
 } from "./bookmark-data";
@@ -792,7 +791,7 @@ export class BookmarkView extends ItemView {
 		const style = this.plugin.settings.categoryStyles[node.path];
 		const row = this.renderTreeRow(container, {
 			label: node.name || t("Uncategorized"),
-			count: node.totalCount,
+			count: node.directCount,
 			depth,
 			icon: style?.icon || "folder",
 			color: style?.color,
@@ -1662,16 +1661,14 @@ export class BookmarkView extends ItemView {
 		menu.showAtMouseEvent(event);
 	}
 
-	/** Visible bookmarks in a category branch (the category plus all descendants). */
-	private visibleBranchItems(path: string): BookmarkItem[] {
-		return visibleItems(this.items, this.showHidden).filter((item) =>
-			isInCategory(item.folder, path),
-		);
+	/** Visible bookmarks filed directly in this category (not nested subcategories). */
+	private visibleCategoryItems(path: string): BookmarkItem[] {
+		return visibleItems(this.items, this.showHidden).filter((item) => item.folder === path);
 	}
 
-	/** Open every bookmark URL in this category branch (capped at 40, like Raindrop). */
+	/** Open every bookmark URL in this category (capped at 40, like Raindrop). */
 	private openAllCategoryBookmarks(path: string): void {
-		const urls = this.visibleBranchItems(path)
+		const urls = this.visibleCategoryItems(path)
 			.map((item) => item.url)
 			.filter((url) => isHttpUrl(url));
 		if (urls.length === 0) {
@@ -1691,10 +1688,10 @@ export class BookmarkView extends ItemView {
 		);
 	}
 
-	/** Tick every bookmark in a category branch for bulk actions. */
+	/** Tick every bookmark directly in this category for bulk actions. */
 	private selectCategoryBookmarks(path: string): void {
 		this.selected.clear();
-		for (const item of this.visibleBranchItems(path)) {
+		for (const item of this.visibleCategoryItems(path)) {
 			this.selected.add(item.file.path);
 		}
 		this.activeCategory = path;
@@ -1985,9 +1982,9 @@ export class BookmarkView extends ItemView {
 		}
 	}
 
-	/** Local equivalent of Raindrop's Share: copy branch bookmarks as Markdown links. */
+	/** Local equivalent of Raindrop's Share: copy this category's bookmarks as Markdown links. */
 	private async copyCategoryLinks(path: string): Promise<void> {
-		const items = this.visibleBranchItems(path).filter((item) => Boolean(item.url));
+		const items = this.visibleCategoryItems(path).filter((item) => Boolean(item.url));
 		if (items.length === 0) {
 			new Notice(t("No bookmarks to copy."));
 			return;
@@ -2150,7 +2147,7 @@ export class BookmarkView extends ItemView {
 
 		const body = tile.createDiv({ cls: "bookmarker-category-body" });
 		body.createDiv({ cls: "bookmarker-category-name", text: node.name || t("Uncategorized") });
-		const count = node.totalCount;
+		const count = node.directCount;
 		body.createDiv({
 			cls: "bookmarker-category-count",
 			text:
@@ -3635,12 +3632,13 @@ export function matchesFilters(item: BookmarkItem, opts: BookmarkFilterOptions):
 	const query = parseSearchQuery(opts.search);
 	const explicitHidden = query.flags.hidden === true;
 	if (item.hidden && !opts.showHidden && !explicitHidden) return false;
-	// Category scope: constrain to the entered category (and its nested subcategories)
-	// unless scope is global.
+	// Category scope shows bookmarks filed directly in the entered category only,
+	// matching folder semantics: moving a bookmark into a subcategory removes it
+	// from the parent category's view and count. Global scope still shows everything.
 	if (
 		opts.searchScope === "category" &&
 		opts.activeCategory !== null &&
-		!isInCategory(item.folder, opts.activeCategory)
+		item.folder !== opts.activeCategory
 	) {
 		return false;
 	}

@@ -275,7 +275,7 @@ void test("matchesFilters: query syntax combines with toolbar filters and catego
 				tagFilter: "ai",
 				favoritesOnly: true,
 				searchScope: "category",
-				activeCategory: "Work",
+				activeCategory: "Work/Video",
 			}),
 		),
 		true,
